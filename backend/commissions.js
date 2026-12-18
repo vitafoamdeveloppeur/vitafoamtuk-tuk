@@ -9,6 +9,8 @@
  *  - Achat (date de facture) au-delà du délai (60 jours) après la visite : 1 000 Ar seulement.
  *  - Paiement en plusieurs fois : complément dû au paiement intégral.
  *  - Facture annulée : complément annulé s'il n'est pas payé, sinon régularisation déduite du prochain paiement.
+ *  - Un achat validé manuellement (hors Odoo, voir ventes-manuelles.js) compte comme une facture encaissée.
+ *  - Barème modifié : les commissions pas encore payées sont recalculées ; ce qui est payé garde le barème du paiement.
  * Le calcul est idempotent : il compare le montant dû au montant déjà accordé et n'enregistre que la différence.
  */
 import { query, queryOne, execute, transaction, inList } from './db.js'
@@ -70,6 +72,11 @@ export async function recalculerClient(clientId) {
 
     const fiches = await query(`SELECT * FROM fiches_suivi WHERE client_id = ? AND conducteur_id = ? AND date_visite BETWEEN ? AND ?`,
       [client.id, client.conducteur_id, `${client.attribue_le} 00:00:00`, `${client.attribution_fin} 23:59:59`], conn)
+    const ficheIds = fiches.map(f => f.id)
+    const lignes = await query(`SELECT * FROM commissions WHERE client_id = ? AND conducteur_id = ? AND fiche_suivi_id IN (${inList(ficheIds)})
+      AND statut <> 'annulee' FOR UPDATE`, [client.id, client.conducteur_id, ...ficheIds], conn)
+    // Un niveau déjà payé garde le montant du barème appliqué au paiement
+    for (const c of lignes) if (c.statut === 'payee' && c.type !== 'regularisation') b[c.niveau] = { ...b[c.niveau], montant: c.montant_bareme }
     const validees = fiches.filter(visiteValidee).sort((a, z) => a.date_visite.localeCompare(z.date_visite))
 
     let cible = 0
@@ -80,7 +87,7 @@ export async function recalculerClient(clientId) {
       cible = b.visite.montant
       ficheCible = validees[0]
       const parId = new Map(validees.map(f => [f.id, f]))
-      const ventes = await query(`SELECT * FROM ventes WHERE odoo_modele = 'account.move' AND fiche_suivi_id IN (${inList([...parId.keys()])})`, [...parId.keys()], conn)
+      const ventes = await query(`SELECT * FROM ventes WHERE odoo_modele IN ('account.move', 'manuel') AND fiche_suivi_id IN (${inList([...parId.keys()])})`, [...parId.keys()], conn)
       for (const v of ventes) {
         const f = parId.get(v.fiche_suivi_id)
         if (!estEncaissee(v) || estAnnulee(v) || !v.date_document || v.date_document > f.date_limite) continue
@@ -89,9 +96,6 @@ export async function recalculerClient(clientId) {
       }
     }
 
-    const ficheIds = fiches.map(f => f.id)
-    const lignes = await query(`SELECT * FROM commissions WHERE client_id = ? AND conducteur_id = ? AND fiche_suivi_id IN (${inList(ficheIds)})
-      AND statut <> 'annulee' FOR UPDATE`, [client.id, client.conducteur_id, ...ficheIds], conn)
     let delta = cible - lignes.reduce((s, c) => s + c.montant, 0)
     if (delta === 0) return
 
@@ -133,6 +137,51 @@ export async function recalculerClient(clientId) {
   })
 }
 
+/**
+ * Applique le barème actuel aux commissions pas encore payées, selon leur niveau. Leur statut (à valider, validée, bloquée) est conservé.
+ * Complément = barème du niveau − ce qui est déjà accordé pour le même client et la même attribution.
+ */
+export async function appliquerBareme(user) {
+  const clients = (await query("SELECT DISTINCT client_id FROM commissions WHERE statut IN ('a_valider','validee','bloquee') AND type <> 'regularisation' AND paiement_id IS NULL")).map(r => r.client_id)
+  const res = { nb: 0, ecart: 0 }
+  for (const clientId of clients) {
+    const r = await transaction(async conn => {
+      const client = await queryOne('SELECT * FROM clients WHERE id = ? FOR UPDATE', [clientId], conn)
+      const b = await bareme(conn)
+      const lignes = await query(`SELECT c.*, f.date_visite, ct.code FROM commissions c JOIN conducteurs ct ON ct.id = c.conducteur_id LEFT JOIN fiches_suivi f ON f.id = c.fiche_suivi_id
+        WHERE c.client_id = ? AND c.statut <> 'annulee' ORDER BY c.id FOR UPDATE`, [clientId], conn)
+      const accorde = {}
+      let nb = 0
+      let ecart = 0
+      for (const c of lignes) {
+        const jour = String(c.date_visite || '').slice(0, 10)
+        const groupe = `${c.conducteur_id}:${jour >= client.attribue_le && jour <= client.attribution_fin}`
+        const deja = accorde[groupe] || 0
+        let montant = c.montant
+        if (['a_valider', 'validee', 'bloquee'].includes(c.statut) && c.type !== 'regularisation' && !c.paiement_id) {
+          const cible = b[c.niveau].montant
+          montant = Math.max(0, cible - deja)
+          if (montant !== c.montant || cible !== c.montant_bareme) {
+            await execute('UPDATE commissions SET montant_bareme = ?, montant_deduit = ?, montant = ?, updated_at = ? WHERE id = ?', [cible, deja, montant, now(), c.id], conn)
+          }
+          if (montant !== c.montant) {
+            nb++
+            ecart += montant - c.montant
+            await evenement('commission', 'recalcul', `Barème modifié : commission de ${c.code} (${lib(NIVEAUX, c.niveau)}) ${ariary(c.montant)} → ${ariary(montant)}`,
+              { agence_id: c.agence_id, conducteur_id: c.conducteur_id, client_id: c.client_id, fiche_suivi_id: c.fiche_suivi_id, user_id: user.id }, montant - c.montant, conn)
+          }
+        }
+        accorde[groupe] = deja + montant
+      }
+      return { nb, ecart }
+    })
+    res.nb += r.nb
+    res.ecart += r.ecart
+    await recalculerClient(clientId) // un autre achat du client peut devenir le mieux rémunéré
+  }
+  return res
+}
+
 /** Commission refusée car le client appartient à un autre conducteur (aucun montant) */
 export async function refuserClientAutreConducteur(fiche, conn) {
   const client = await queryOne('SELECT * FROM clients WHERE id = ?', [fiche.client_id], conn)
@@ -168,6 +217,24 @@ export async function valider(id, user, conn) {
     await evenement('commission', 'validation', `Commission ${ariary(c.montant)} validée pour ${c.conducteur_code}`, liensCommission(c, user.id), c.montant, cx)
   }
   return conn ? run(conn) : transaction(run)
+}
+
+/**
+ * Crédite le conducteur après la validation d'un achat hors Odoo : les commissions de la visite encore « à valider »
+ * (visite et complément) sont validées par la même personne. Un conducteur bloqué ou inactif n'est pas crédité.
+ */
+export async function crediterAchat(vente, user) {
+  const lignes = await query(`SELECT c.id, c.montant, ct.code FROM commissions c JOIN conducteurs ct ON ct.id = c.conducteur_id
+    WHERE c.client_id = ? AND c.fiche_suivi_id = ? AND c.statut = 'a_valider' ORDER BY c.id`, [vente.client_id, vente.fiche_suivi_id])
+  const r = { montant: 0, attente: 0, raison: null }
+  for (const c of lignes) {
+    try { await valider(c.id, user); r.montant += c.montant } catch (e) {
+      if (!(e instanceof ApiError)) throw e
+      r.attente += c.montant
+      r.raison = e.message
+    }
+  }
+  return r
 }
 
 export async function rejeter(id, user, motif) {

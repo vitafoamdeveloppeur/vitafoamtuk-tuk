@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS agences (
   responsable_id INT UNSIGNED NULL,
   statut VARCHAR(10) NOT NULL DEFAULT 'active',        -- active | fermee
   odoo_nom VARCHAR(150) NULL,
+  validateur_vente_id INT UNSIGNED NULL,               -- approuve les ventes hors Odoo de l'agence
   created_at DATETIME NOT NULL,
   updated_at DATETIME NULL,
   CONSTRAINT fk_agences_resp FOREIGN KEY (responsable_id) REFERENCES utilisateurs(id) ON DELETE SET NULL
@@ -109,6 +110,8 @@ CREATE TABLE IF NOT EXISTS conducteurs (
   cin VARCHAR(20) NOT NULL UNIQUE,
   immatriculation VARCHAR(30) NULL UNIQUE,
   photo VARCHAR(200) NULL,
+  cin_recto VARCHAR(200) NULL,                       -- photos de la carte d'identité (personnel seulement)
+  cin_verso VARCHAR(200) NULL,
   mode_paiement VARCHAR(15) NOT NULL DEFAULT 'especes',
   operateur_mobile VARCHAR(15) NULL,
   numero_mobile_money VARCHAR(20) NULL,
@@ -358,6 +361,130 @@ CREATE TABLE IF NOT EXISTS modeles_email (
   variables VARCHAR(250) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ---------------------------------------------------------------- personnalisation sans développement
+CREATE TABLE IF NOT EXISTS personnalisation (
+  cle VARCHAR(40) NOT NULL PRIMARY KEY,              -- pages | champs | listes
+  valeur JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS champs_perso (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  entite VARCHAR(40) NOT NULL,                       -- conducteurs | clients | fiches | achats | agences | page:<id>
+  libelle VARCHAR(100) NOT NULL,
+  type VARCHAR(20) NOT NULL,
+  options JSON NULL,
+  aide VARCHAR(250) NULL,
+  obligatoire TINYINT(1) NOT NULL DEFAULT 0,
+  dans_liste TINYINT(1) NOT NULL DEFAULT 0,
+  ordre INT NOT NULL DEFAULT 0,
+  actif TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL,
+  KEY idx_champs_entite (entite)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS champs_valeurs (
+  champ_id INT UNSIGNED NOT NULL,
+  objet_id INT UNSIGNED NOT NULL,
+  valeur TEXT NOT NULL,
+  PRIMARY KEY (champ_id, objet_id),
+  KEY idx_valeurs_objet (objet_id),
+  CONSTRAINT fk_valeurs_champ FOREIGN KEY (champ_id) REFERENCES champs_perso(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS pages_perso (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  titre VARCHAR(60) NOT NULL,
+  description VARCHAR(200) NULL,
+  icone VARCHAR(40) NOT NULL DEFAULT 'description',
+  roles_lecture JSON NULL,
+  roles_ecriture JSON NULL,
+  ordre INT NOT NULL DEFAULT 0,
+  actif TINYINT(1) NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS pages_enregistrements (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  page_id INT UNSIGNED NOT NULL,
+  agence_id INT UNSIGNED NOT NULL,
+  cree_par INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NULL,
+  KEY idx_enr_page (page_id, created_at),
+  CONSTRAINT fk_enr_page FOREIGN KEY (page_id) REFERENCES pages_perso(id) ON DELETE CASCADE,
+  CONSTRAINT fk_enr_agence FOREIGN KEY (agence_id) REFERENCES agences(id),
+  CONSTRAINT fk_enr_user FOREIGN KEY (cree_par) REFERENCES utilisateurs(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------- espace des conducteurs
+-- Accès séparé des comptes du personnel : un conducteur n'atteint que /api/espace-conducteur
+CREATE TABLE IF NOT EXISTS conducteurs_acces (
+  conducteur_id INT UNSIGNED NOT NULL PRIMARY KEY,
+  identifiant VARCHAR(40) NULL UNIQUE,               -- choisi par l'agence ; le code et le téléphone restent valables
+  password_hash VARCHAR(100) NULL,
+  actif TINYINT(1) NOT NULL DEFAULT 1,
+  provisoire TINYINT(1) NOT NULL DEFAULT 1,
+  derniere_connexion_le DATETIME NULL,
+  paiement_modifie_le DATETIME NULL,                 -- coordonnées de paiement changées par le conducteur, à vérifier au prochain paiement
+  created_at DATETIME NOT NULL,
+  CONSTRAINT fk_acces_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS conducteurs_sessions (
+  token_hash CHAR(43) NOT NULL PRIMARY KEY,
+  conducteur_id INT UNSIGNED NOT NULL,
+  expires_at INT UNSIGNED NOT NULL,
+  KEY idx_cs_conducteur (conducteur_id),
+  CONSTRAINT fk_cs_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Inscriptions déposées par les conducteurs, à approuver avant de devenir des conducteurs
+CREATE TABLE IF NOT EXISTS inscriptions_conducteurs (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  type VARCHAR(10) NOT NULL,
+  agence_id INT UNSIGNED NOT NULL,
+  nom VARCHAR(100) NOT NULL,
+  prenom VARCHAR(100) NULL,
+  telephone VARCHAR(20) NOT NULL,
+  cin VARCHAR(20) NOT NULL,
+  immatriculation VARCHAR(30) NULL,
+  photo VARCHAR(200) NULL,
+  cin_recto VARCHAR(200) NULL,
+  cin_verso VARCHAR(200) NULL,
+  mode_paiement VARCHAR(15) NOT NULL DEFAULT 'especes',
+  operateur_mobile VARCHAR(15) NULL,
+  numero_mobile_money VARCHAR(20) NULL,
+  password_hash VARCHAR(100) NULL,
+  statut VARCHAR(12) NOT NULL DEFAULT 'en_attente',  -- en_attente | approuvee | refusee
+  motif VARCHAR(250) NULL,
+  conducteur_id INT UNSIGNED NULL,
+  traite_par INT UNSIGNED NULL,
+  traite_le DATETIME NULL,
+  created_at DATETIME NOT NULL,
+  KEY idx_inscriptions_statut (statut),
+  KEY idx_inscriptions_tel (telephone),
+  CONSTRAINT fk_inscriptions_agence FOREIGN KEY (agence_id) REFERENCES agences(id),
+  CONSTRAINT fk_inscriptions_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id) ON DELETE SET NULL,
+  CONSTRAINT fk_inscriptions_user FOREIGN KEY (traite_par) REFERENCES utilisateurs(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS demandes_paiement (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  conducteur_id INT UNSIGNED NOT NULL,
+  montant INT NOT NULL,                              -- net validé au moment de la demande
+  statut VARCHAR(12) NOT NULL DEFAULT 'en_attente',  -- en_attente | payee | refusee | annulee
+  motif VARCHAR(250) NULL,
+  paiement_id INT UNSIGNED NULL,
+  traite_par INT UNSIGNED NULL,
+  traite_le DATETIME NULL,
+  created_at DATETIME NOT NULL,
+  KEY idx_demandes_statut (statut),
+  KEY idx_demandes_conducteur (conducteur_id, statut),
+  CONSTRAINT fk_demandes_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id),
+  CONSTRAINT fk_demandes_paiement FOREIGN KEY (paiement_id) REFERENCES paiements(id) ON DELETE SET NULL,
+  CONSTRAINT fk_demandes_user FOREIGN KEY (traite_par) REFERENCES utilisateurs(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------- données de départ
 INSERT IGNORE INTO baremes (niveau, libelle, montant, rang) VALUES
   ('visite', 'Client amené sans achat', 1000, 1),
@@ -376,4 +503,10 @@ INSERT IGNORE INTO modeles_email (cle, libelle, sujet, corps, variables) VALUES
    '{agence} {semaine}'),
   ('compte_rendu', 'Compte-rendu hebdomadaire (Direction)', 'Compte-rendu hebdomadaire {agence} — semaine du {semaine}',
    'Veuillez trouver ci-dessous le compte-rendu de l''agence {agence} pour la semaine du {semaine}.\n\nClients orientés : {orientes} — clients acheteurs : {acheteurs} — CA généré : {ca}.\n\nCommentaire du Responsable : {commentaire}\n\nVersion imprimable : {lien}',
-   '{agence} {semaine} {orientes} {acheteurs} {ca} {commentaire} {lien}');
+   '{agence} {semaine} {orientes} {acheteurs} {ca} {commentaire} {lien}'),
+  ('vente_a_approuver', 'Vente hors Odoo à approuver (Validateur)', 'Achat {reference} à approuver — {agence}',
+   '{declarant} a déclaré un achat conclu sans document Odoo pour le client {client} ({montant}), agence {agence}.\n\nMerci de l''approuver ou de le refuser depuis la fiche du client : la commission du conducteur n''est calculée qu''après votre approbation.',
+   '{reference} {montant} {client} {agence} {declarant}'),
+  ('inscription_a_valider', 'Inscription de conducteur à valider (Validateur)', 'Inscription de {conducteur} à valider — {agence}',
+   '{conducteur} ({vehicule}, {telephone}) demande à devenir conducteur partenaire de l''agence {agence}.\n\nMerci d''approuver ou de refuser son inscription dans Conducteurs › Inscriptions.',
+   '{conducteur} {telephone} {agence} {vehicule}');

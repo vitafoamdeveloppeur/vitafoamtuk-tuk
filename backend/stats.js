@@ -19,7 +19,7 @@ function filtreFiches(agenceIds, debut, fin, type) {
 function filtreVentes(agenceIds, debut, fin, type) {
   return {
     join: `JOIN fiches_suivi f ON f.id = v.fiche_suivi_id${type ? ' JOIN conducteurs ct ON ct.id = f.conducteur_id' : ''}`,
-    where: `v.agence_id IN (${inList(agenceIds)}) AND v.odoo_modele = 'account.move' AND v.type = 'facture' AND v.etat = 'posted' AND v.etat_paiement = 'paid'
+    where: `v.agence_id IN (${inList(agenceIds)}) AND v.odoo_modele IN ('account.move', 'manuel') AND v.type = 'facture' AND v.etat = 'posted' AND v.etat_paiement = 'paid'
       AND v.date_document BETWEEN ? AND ?${type ? ' AND ct.type = ?' : ''}`,
     params: [...agenceIds, debut.slice(0, 10), fin.slice(0, 10), ...(type ? [type] : [])],
   }
@@ -51,13 +51,17 @@ export async function indicateurs(agenceIds, debut, fin, type = null) {
   }
 }
 
-export async function actionsEnAttente(agenceIds) {
+/** userId : les achats hors Odoo ne sont signalés qu'au validateur de l'agence et aux super administrateurs */
+export async function actionsEnAttente(agenceIds, userId) {
   const l = inList(agenceIds)
   const c = async (sql) => n((await queryOne(sql, agenceIds)).n)
   return {
     fiches_a_valider: await c(`SELECT COUNT(*) AS n FROM fiches_suivi WHERE agence_id IN (${l}) AND statut = 'enregistree'`),
     commissions_a_valider: await c(`SELECT COUNT(*) AS n FROM commissions WHERE agence_id IN (${l}) AND statut = 'a_valider'`),
+    ventes_a_approuver: n((await queryOne(`SELECT COUNT(*) AS n FROM ventes v JOIN agences a ON a.id = v.agence_id WHERE v.agence_id IN (${l}) AND v.odoo_modele = 'manuel' AND v.etat = 'draft' AND (a.validateur_vente_id = ? OR EXISTS (SELECT 1 FROM utilisateurs u WHERE u.id = ? AND u.role = 'super-admin'))`, [...agenceIds, userId, userId])).n),
     commissions_a_payer: await c(`SELECT COUNT(*) AS n FROM commissions WHERE agence_id IN (${l}) AND statut = 'validee' AND paiement_id IS NULL AND montant > 0`),
+    demandes_paiement: await c(`SELECT COUNT(*) AS n FROM demandes_paiement d JOIN conducteurs ct ON ct.id = d.conducteur_id WHERE ct.agence_id IN (${l}) AND d.statut = 'en_attente'`),
+    inscriptions: await c(`SELECT COUNT(*) AS n FROM inscriptions_conducteurs WHERE agence_id IN (${l}) AND statut = 'en_attente'`),
     alertes_ouvertes: await c(`SELECT COUNT(*) AS n FROM alertes WHERE agence_id IN (${l}) AND statut = 'ouverte'`),
     comptes_rendus_a_valider: await c(`SELECT COUNT(*) AS n FROM comptes_rendus WHERE agence_id IN (${l}) AND statut = 'brouillon'`),
   }
@@ -105,4 +109,50 @@ export async function seriesHebdomadaires(agenceIds, semaines = 12, type = null)
     s.commissions.push(ind.cout_commissions)
   }
   return s
+}
+
+/**
+ * Liste derrière chaque indicateur : mêmes filtres que indicateurs(), pour que le détail corresponde toujours au chiffre affiché.
+ * somme : colonne à totaliser (montants).
+ */
+export const DETAILS = {
+  conducteurs: { droit: 'conducteurs.lire', libelle: 'Conducteurs actifs' }, orientes: { droit: 'clients.lire', libelle: 'Clients orientés' },
+  acheteurs: { droit: 'clients.lire', libelle: 'Clients acheteurs' }, ca: { droit: 'ventes.lire', libelle: 'CA encaissé', somme: 'montant_total' },
+  commissions: { droit: 'commissions.lire', libelle: 'Commissions de la période', somme: 'montant' }, dues: { droit: 'commissions.lire', libelle: 'Reste dû aux conducteurs', somme: 'montant' },
+  payes: { droit: 'paiements.lire', libelle: 'Payé aux conducteurs', somme: 'montant_net' },
+}
+export function detail(cle, agenceIds, debut, fin, type = null) {
+  const l = inList(agenceIds)
+  const tp = type ? [type] : []
+  const tc = type ? ' AND ct.type = ?' : ''
+  if (cle === 'conducteurs') {
+    return { ordre: 'visites DESC, code', sql: `SELECT ct.id, ct.code, ct.nom, ct.prenom, ct.type, ct.telephone, a.nom AS agence,
+        (SELECT COUNT(*) FROM fiches_suivi f WHERE f.conducteur_id = ct.id AND f.statut <> 'rejetee' AND f.date_visite BETWEEN ? AND ?) AS visites
+      FROM conducteurs ct JOIN agences a ON a.id = ct.agence_id WHERE ct.agence_id IN (${l}) AND ct.statut = 'actif'${tc}`, params: [debut, fin, ...agenceIds, ...tp] }
+  }
+  if (cle === 'orientes' || cle === 'acheteurs') {
+    const F = filtreFiches(agenceIds, debut, fin, type)
+    return { ordre: 'derniere_visite DESC, id DESC', params: F.params, sql: `SELECT cl.id, cl.nom, cl.prenom, cl.telephone, cl.quartier, a.nom AS agence, g.visites, g.derniere_visite, g.conducteurs
+      FROM (SELECT f.client_id, COUNT(*) AS visites, MAX(f.date_visite) AS derniere_visite, GROUP_CONCAT(DISTINCT cx.code ORDER BY cx.code SEPARATOR ', ') AS conducteurs
+        FROM fiches_suivi f JOIN conducteurs cx ON cx.id = f.conducteur_id ${F.join} WHERE ${F.where}${cle === 'acheteurs' ? " AND f.statut IN ('facturee','encaissee')" : ''} GROUP BY f.client_id) g
+      JOIN clients cl ON cl.id = g.client_id JOIN agences a ON a.id = cl.agence_id` }
+  }
+  if (cle === 'ca') {
+    const V = filtreVentes(agenceIds, debut, fin, type)
+    return { ordre: 'date_document DESC, id DESC', params: V.params, sql: `SELECT v.id, v.reference, v.odoo_modele, v.date_document, v.montant_total, v.niveau, v.client_id, cl.nom AS client_nom, cl.prenom AS client_prenom,
+        cx.code AS conducteur_code, a.nom AS agence
+      FROM ventes v ${V.join} JOIN conducteurs cx ON cx.id = f.conducteur_id JOIN clients cl ON cl.id = v.client_id JOIN agences a ON a.id = v.agence_id WHERE ${V.where}` }
+  }
+  if (cle === 'commissions' || cle === 'dues') {
+    const statuts = cle === 'dues' ? ['a_valider', 'validee', 'bloquee'] : STATUTS_COMMISSION_ACTIFS
+    return { ordre: 'created_at DESC, id DESC', params: [...agenceIds, ...statuts, ...(cle === 'dues' ? [] : [debut, fin]), ...tp],
+      sql: `SELECT cm.id, cm.created_at, cm.type, cm.niveau, cm.montant, cm.statut, cm.fiche_suivi_id, cm.conducteur_id, f.numero AS fiche, ct.code AS conducteur_code, ct.nom AS conducteur_nom, ct.prenom AS conducteur_prenom,
+        cl.nom AS client_nom, cl.prenom AS client_prenom, a.nom AS agence
+      FROM commissions cm JOIN conducteurs ct ON ct.id = cm.conducteur_id JOIN clients cl ON cl.id = cm.client_id JOIN agences a ON a.id = cm.agence_id LEFT JOIN fiches_suivi f ON f.id = cm.fiche_suivi_id
+      WHERE cm.agence_id IN (${l}) AND cm.statut IN (${inList(statuts)})${cle === 'dues' ? '' : ' AND cm.created_at BETWEEN ? AND ?'}${tc}` }
+  }
+  return { ordre: 'paye_le DESC, id DESC', params: [...agenceIds, debut, fin, ...tp], sql: `SELECT p.id, p.numero, p.paye_le, p.mode, p.montant_net, p.conducteur_id, ct.code AS conducteur_code, ct.nom AS conducteur_nom,
+      ct.prenom AS conducteur_prenom, a.nom AS agence, u.nom AS paye_par_nom
+    FROM paiements p JOIN conducteurs ct ON ct.id = p.conducteur_id JOIN agences a ON a.id = p.agence_id JOIN utilisateurs u ON u.id = p.paye_par
+    WHERE p.agence_id IN (${l}) AND p.paye_le BETWEEN ? AND ?${tc}` }
 }

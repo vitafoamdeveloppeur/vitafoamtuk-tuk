@@ -21,6 +21,7 @@ export async function api(path, { method = 'GET', body, timeoutMs = 30000 } = {}
     e.status = response.status
     throw e
   }
+  if (method !== 'GET') window.dispatchEvent(new Event('tuktuk:modifie')) // les compteurs du menu se mettent à jour
   return data
 }
 

@@ -23,6 +23,9 @@ export const DEFAUTS = {
   odoo_intervalle_minutes: [15, 'entier', 'odoo', 'Synchronisation automatique toutes les (minutes)'],
   odoo_derniere_synchro: ['', 'texte', 'interne', 'Date de la dernière synchronisation réussie'],
   entreprise_nom: ['Vitafoam Madagascar', 'texte', 'general', "Nom de l'entreprise (reçus, cartes, rapports)"],
+  espace_conducteur_actif: [true, 'booleen', 'general', 'Espace conducteur ouvert (consultation, profil, demande de paiement)'],
+  inscription_ouverte: [true, 'booleen', 'interne', 'Les conducteurs peuvent demander leur inscription'],
+  inscription_validateurs: ['', 'texte', 'interne', 'Utilisateurs qui approuvent les inscriptions, en plus des super administrateurs'],
   emails_direction: ['', 'texte', 'general', 'Adresses e-mail supplémentaires pour le compte-rendu (séparées par des virgules)'],
 }
 
@@ -70,6 +73,8 @@ export async function tous() {
 export async function get(cle) {
   return (await tous())[cle]
 }
+/** Utilisateurs désignés (page Inscriptions) pour approuver les inscriptions de conducteurs */
+export const validateursInscription = async () => String(await get('inscription_validateurs') || '').split(',').map(Number).filter(Boolean)
 export const entier = async cle => parseInt(await get(cle), 10) || 0
 
 export async function set(cle, valeur) {

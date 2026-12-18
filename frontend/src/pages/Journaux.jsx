@@ -1,8 +1,8 @@
 import { post, qs, exportUrl } from '../lib/api.js'
 import { ariary, dateFr } from '../lib/format.js'
-import { useApp, useCan, useApi, useFilters, useAction, PageHead, PageTabs, Card, DataTable, Pagination, Toolbar, SearchBox, Select, AgenceSelect, PeriodePicker, Badge, Button, ErrorBox, Loading, Icon, Stat, Info } from '../components/ui.jsx'
+import { useApp, useCan, useApi, useFilters, useAction, PageHead, PageTabs, Card, DataTable, Pagination, Toolbar, PlusFiltres, SearchBox, Select, AgenceSelect, PeriodePicker, Badge, Button, ErrorBox, Loading, Icon, Stat, Info } from '../components/ui.jsx'
 
-const ONGLETS = [{ to: '/historique', label: 'Historique', droit: 'historique.lire' }, { to: '/audit', label: "Journal d'audit", droit: 'audit.lire' }, { to: '/odoo', label: 'Synchronisation Odoo', droit: 'parametres.lire' }]
+const ONGLETS = [{ to: '/historique', label: 'Activité', droit: 'historique.lire' }, { to: '/audit', label: "Journal d'audit", droit: 'audit.lire' }, { to: '/odoo', label: 'Synchronisation Odoo', droit: 'parametres.lire' }]
 
 export default function Journaux({ path }) {
   if (path === '/audit') return <Audit />
@@ -17,15 +17,17 @@ function Historique() {
   const { data, error, loading, reload } = useApi(`historique${qs(f)}`)
   return (
     <>
-      <PageHead title="Journaux" subtitle="Historique des visites, ventes, commissions, paiements et décisions">
+      <PageHead title="Historique" subtitle="Historique des visites, ventes, commissions, paiements et décisions">
         {can('historique.exporter') && <a className="btn btn-ghost" href={exportUrl('historique', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
       </PageHead>
       <PageTabs tabs={ONGLETS} current="/historique" />
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Rechercher dans les événements" />
         <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_EVENEMENT} placeholder="Tous les types" />
-        <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
-        <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
+        <PlusFiltres valeurs={{ agence: f.agence, du: f.du, au: f.au }} onEffacer={set}>
+          <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
+          <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
+        </PlusFiltres>
       </Toolbar>
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
@@ -46,7 +48,7 @@ function Audit() {
   const { data, error, loading, reload } = useApi(`audit${qs(f)}`)
   return (
     <>
-      <PageHead title="Journaux" subtitle="Connexions et modifications des données">
+      <PageHead title="Historique" subtitle="Connexions et modifications des données">
         {can('audit.exporter') && <a className="btn btn-ghost" href={exportUrl('audit', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
       </PageHead>
       <PageTabs tabs={ONGLETS} current="/audit" />
@@ -76,18 +78,18 @@ function JournalOdoo() {
   const OPS = { envoi_client: 'Envoi client', import_ventes: 'Import des ventes', test_connexion: 'Test de connexion', champs: 'Champs personnalisés' }
   return (
     <>
-      <PageHead title="Journaux" subtitle="Échanges avec Odoo : envoi des clients, import des devis, commandes et factures">
+      <PageHead title="Historique" subtitle="Échanges avec Odoo : envoi des clients, import des devis, commandes et factures">
         {can('ventes.synchroniser') && <Button icon="sync" busy={busy === 's'} onClick={() => run('s', () => post('odoo/synchroniser'), r => `${r.elements} document(s) importé(s), ${r.clients_envoyes} client(s) envoyé(s).`, reload)}>Synchroniser maintenant</Button>}
       </PageHead>
       <PageTabs tabs={ONGLETS} current="/odoo" />
       <ErrorBox error={error} onRetry={reload} />
       {data && <>
-        {!data.configure && <Info tone="orange">Odoo n’est pas configuré : renseignez l’adresse, la base, l’utilisateur et la clé API dans Configuration › Paramètres.</Info>}
+        {!data.configure && <Info tone="orange">Odoo n’est pas configuré : renseignez l’adresse, la base, l’utilisateur et la clé API dans Réglages › Paramètres et barème.</Info>}
         <div className="stats">
-          <Stat icon={data.actif ? 'sync' : 'sync_disabled'} label="Synchronisation automatique" value={data.actif ? 'Activée' : 'Désactivée'} tone={data.actif ? 'green' : 'red'} />
-          <Stat icon="schedule" label="Dernière synchronisation réussie" value={data.derniere ? dateFr(data.derniere.slice(0, 19).replace('T', ' ')) : '—'} hint="Heure UTC" />
-          <Stat icon="hourglass_top" label="Clients en attente d’envoi" value={data.clients_en_attente} tone="amber" />
-          <Stat icon="sync_problem" label="Clients en erreur" value={data.clients_en_erreur} tone="red" />
+          <Stat label="Synchronisation automatique" value={data.actif ? 'Activée' : 'Désactivée'} />
+          <Stat label="Dernière synchronisation réussie" value={data.derniere ? dateFr(data.derniere.slice(0, 19).replace('T', ' ')) : '—'} hint="Heure UTC" />
+          <Stat label="Clients en attente d’envoi" value={data.clients_en_attente} />
+          <Stat label="Clients en erreur" value={data.clients_en_erreur} />
         </div>
       </>}
       <Toolbar>

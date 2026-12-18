@@ -24,14 +24,20 @@ export function enregistrerImage(dataUrl, dossier, prefixe, { max = 4 * 1024 * 1
   return rel
 }
 
-export function envoyerFichier(res, rel) {
+export function envoyerFichier(res, rel, cache = 'private, max-age=3600') {
   if (!rel) throw new ApiError(404, 'Fichier introuvable.')
   const abs = path.resolve(STORAGE_DIR, rel)
   if (!abs.startsWith(STORAGE_DIR + path.sep) || !fs.existsSync(abs)) throw new ApiError(404, 'Fichier introuvable.')
   const ext = path.extname(abs).slice(1)
   res.set('content-type', TYPES[ext]?.mime || 'application/octet-stream')
-  res.set('cache-control', 'private, max-age=3600')
-  res.sendFile(abs)
+  res.set('cache-control', cache)
+  res.sendFile(abs, { cacheControl: false })
+}
+
+/** Efface un fichier privé (inscription refusée) ; sans effet s'il n'existe plus */
+export function supprimerFichier(rel) {
+  const abs = path.resolve(STORAGE_DIR, rel || '')
+  if (rel && abs.startsWith(STORAGE_DIR + path.sep)) fs.rmSync(abs, { force: true })
 }
 
 export function dataUrl(rel) {

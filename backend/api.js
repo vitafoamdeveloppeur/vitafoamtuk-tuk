@@ -17,17 +17,22 @@ import {
 } from './auth.js'
 import * as P from './parametres.js'
 import { evenement, audit } from './journal.js'
-import { codeConducteur } from './numerotation.js'
 import * as Fiches from './fiches.js'
 import * as Commissions from './commissions.js'
 import * as Paiements from './paiements.js'
+import * as Demandes from './demandes.js'
+import * as Inscriptions from './inscriptions.js'
+import { lireTelephone, lireImmatriculation, lireModePaiement, refuserDoublon, creerConducteur } from './conducteurs.js'
+import { ouvrirAcces, modifierIdentifiant, fermerAcces, etatAcces } from './espace-conducteur.js'
 import * as Alertes from './alertes.js'
 import * as Stats from './stats.js'
 import * as CR from './comptes-rendus.js'
 import * as Odoo from './odoo.js'
 import * as Docs from './documents.js'
 import { enregistrerImage, envoyerFichier } from './storage.js'
-import { libelleEtat, estEncaissee } from './ventes-utils.js'
+import { libelleEtat, estEncaissee, estManuelle } from './ventes-utils.js'
+import * as VentesManuelles from './ventes-manuelles.js'
+import * as Perso from './perso.js'
 import { envoyerTest, mailConfigure } from './mail.js'
 
 const r = express.Router()
@@ -54,6 +59,9 @@ async function paginer(req, sql, params, order) {
   const rows = await query(`${sql} ORDER BY ${order} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`, params)
   return { rows, total, page, pages: Math.max(1, Math.ceil(total / PAGE)) }
 }
+
+/** Page de résultats complétée par les champs ajoutés */
+const avecPerso = async (entite, page) => ({ ...page, rows: await Perso.attacher(entite, page.rows) })
 
 /** Construit une clause WHERE à partir de fragments [sql, ...params] (ignorés si la valeur est vide) */
 function where(parts) {
@@ -85,6 +93,7 @@ r.get('/ref', auth(null, async (req, res, u) => ({
   roles: (await roles()).map(x => ({ cle: x.cle, libelle: x.libelle })),
   odooUrl: String(await P.get('odoo_url') || '').replace(/\/+$/, ''),
   entreprise: await P.get('entreprise_nom'),
+  perso: await Perso.pourInterface(u),
 })))
 
 // =====================================================================
@@ -97,12 +106,35 @@ r.get('/tableau-de-bord', auth('tableau_bord.lire', async (req, res, u) => {
   return {
     periode: p,
     indicateurs: await Stats.indicateurs(ids, p.debut, p.fin, type),
-    attente: await Stats.actionsEnAttente(ids),
+    attente: await Stats.actionsEnAttente(ids, u.id),
     top: await Stats.topConducteurs(ids, p.debut, p.fin, type, 5),
     series: await Stats.seriesHebdomadaires(ids, 8, type),
     parType: type ? null : await Stats.parType(ids, p.debut, p.fin),
     alertes: await query(`SELECT id, type, gravite, message, created_at FROM alertes WHERE statut = 'ouverte' AND agence_id IN (${inList(ids)}) ORDER BY created_at DESC LIMIT 5`, ids),
   }
+}))
+
+/** Compteurs du menu : seulement ce que la personne peut traiter ou consulter */
+const DROITS_ATTENTE = {
+  fiches_a_valider: 'fiches.valider', commissions_a_valider: 'commissions.valider', ventes_a_approuver: 'ventes.lire', commissions_a_payer: 'paiements.payer',
+  inscriptions: 'inscriptions.valider', alertes_ouvertes: 'alertes.lire', comptes_rendus_a_valider: 'comptes_rendus.lire',
+}
+r.get('/attente', auth(null, async (req, res, u) => {
+  const a = await Stats.actionsEnAttente(u.agenceIds, u.id)
+  return Object.fromEntries(Object.entries(DROITS_ATTENTE).filter(([, d]) => u.droits.includes(d)).map(([k]) => [k, a[k]]))
+}))
+
+/** Liste derrière un indicateur (clic sur une carte) */
+r.get('/indicateurs/:cle', auth(null, async (req, res, u) => {
+  const d = Object.prototype.hasOwnProperty.call(Stats.DETAILS, req.params.cle) ? Stats.DETAILS[req.params.cle] : null
+  if (!d) throw new ApiError(404, 'Indicateur inconnu.')
+  if (!can(u, 'tableau_bord.lire')) assertCan(u, 'rapports.lire')
+  assertCan(u, d.droit)
+  const p = periode(req.query)
+  const ids = req.query.agence ? u.agenceIds.filter(i => i === Number(req.query.agence)) : u.agenceIds
+  const x = Stats.detail(req.params.cle, ids, p.debut, p.fin, TYPES_VEHICULE[req.query.type] ? req.query.type : null)
+  const page = await paginer(req, x.sql, x.params, x.ordre)
+  return { ...page, periode: p, somme: d.somme ? Number(await scalar(`SELECT COALESCE(SUM(${d.somme}), 0) FROM (${x.sql}) t`, x.params)) : null }
 }))
 
 // =====================================================================
@@ -132,10 +164,10 @@ r.get('/conducteurs', auth('conducteurs.lire', async (req, res, u) => {
       { label: 'Code', value: 'code' }, { label: 'Type', value: x => TYPES_VEHICULE[x.type] }, { label: 'Nom', value: 'nom' }, { label: 'Prénom', value: 'prenom' },
       { label: 'Téléphone', value: x => afficherTelephone(x.telephone) }, { label: 'CIN', value: 'cin' }, { label: 'Immatriculation', value: 'immatriculation' },
       { label: 'Agence', value: 'agence' }, { label: 'Statut', value: x => lib(STATUTS_CONDUCTEUR, x.statut) }, { label: 'Visites', value: 'visites' },
-      { label: 'Acheteurs', value: 'acheteurs' }, { label: 'Inscrit le', value: x => dateFr(x.created_at) },
-    ], await query(`${sql} ORDER BY c.code`, w.params))
+      { label: 'Acheteurs', value: 'acheteurs' }, { label: 'Inscrit le', value: x => dateFr(x.created_at) }, ...await Perso.colonnesCsv('conducteurs'),
+    ], await Perso.attacher('conducteurs', await query(`${sql} ORDER BY c.code`, w.params)))
   }
-  return paginer(req, sql, w.params, 'c.code')
+  return avecPerso('conducteurs', await paginer(req, sql, w.params, 'c.code'))
 }))
 
 // Recherche rapide (comptoir) et conducteurs les plus présents ces 7 derniers jours
@@ -162,7 +194,7 @@ r.get('/conducteurs/:id', auth('conducteurs.lire', async (req, res, u) => {
   const somme = f => comm.filter(f).reduce((s, l) => s + Number(l.total), 0)
   const createur = c.cree_par ? await queryOne('SELECT nom FROM utilisateurs WHERE id = ?', [c.cree_par]) : null
   return {
-    conducteur: { ...c, createur: createur?.nom || null, photo: !!c.photo, charte_signature: !!c.charte_signature },
+    conducteur: { ...c, perso: await Perso.valeurs('conducteurs', c.id), createur: createur?.nom || null, photo: !!c.photo, cin_recto: !!c.cin_recto, cin_verso: !!c.cin_verso, charte_signature: !!c.charte_signature },
     stats: {
       visites: Number(await scalar("SELECT COUNT(*) FROM fiches_suivi WHERE conducteur_id = ? AND statut <> 'rejetee'", [c.id])),
       acheteurs: Number(await scalar("SELECT COUNT(DISTINCT client_id) FROM fiches_suivi WHERE conducteur_id = ? AND statut IN ('facturee','encaissee')", [c.id])),
@@ -173,6 +205,8 @@ r.get('/conducteurs/:id', auth('conducteurs.lire', async (req, res, u) => {
       paye: Number(await scalar('SELECT COALESCE(SUM(montant_net), 0) FROM paiements WHERE conducteur_id = ?', [c.id])),
       nb_paiements: Number(await scalar('SELECT COUNT(*) FROM paiements WHERE conducteur_id = ?', [c.id])),
     },
+    acces: await etatAcces(c.id),
+    demande: can(u, 'paiements.lire') ? await Demandes.enAttente(c.id) : null,
     apercu: can(u, 'paiements.payer') ? await Paiements.apercu(c.id) : null,
     peutValiderEnPayant: can(u, 'commissions.valider') && !(await P.get('separation_validation_paiement')),
   }
@@ -194,44 +228,47 @@ r.get('/conducteurs/:id/onglet/:onglet', auth('conducteurs.lire', async (req, re
 
 r.get('/conducteurs/:id/photo', auth('conducteurs.lire', async (req, res, u) => envoyerFichier(res, (await chargerConducteur(req.params.id, u)).photo)))
 
+// Photos de la CIN : réservées au personnel, jamais gardées dans le cache du navigateur
+const FACES_CIN = { recto: 'cin_recto', verso: 'cin_verso' }
+const faceCin = v => FACES_CIN[oneOf(v, FACES_CIN, 'Face de la CIN')]
+const photoCin = (b, col) => (typeof b?.[col] === 'string' && b[col] ? enregistrerImage(b[col], 'cin', col.replace('_', '-')) : null)
+r.get('/conducteurs/:id/cin/:face', auth('conducteurs.lire', async (req, res, u) => {
+  const col = faceCin(req.params.face)
+  return envoyerFichier(res, (await chargerConducteur(req.params.id, u))[col], 'no-store')
+}))
+r.put('/conducteurs/:id/cin/:face', auth('conducteurs.modifier', async (req, res, u) => {
+  const col = faceCin(req.params.face)
+  const c = await chargerConducteur(req.params.id, u)
+  await execute(`UPDATE conducteurs SET ${col} = ?, updated_at = ? WHERE id = ?`, [enregistrerImage(req.body?.photo, 'cin', col.replace('_', '-')), now(), c.id])
+  await audit(req, u, 'modifier', 'conducteurs', c.id, `${c.code} : photo de la CIN (${req.params.face})`)
+  return { ok: true }
+}))
+
 async function lireConducteur(b, u, id) {
   const nom = text(b.nom, 'Nom', { required: true, max: 100 }).toUpperCase()
   const prenom = textOrNull(b.prenom, 'Prénom', { max: 100 })
-  const telephone = normaliserTelephone(b.telephone)
-  if (!telephone) throw regle('Numéro de téléphone invalide (ex. 034 12 345 67).')
+  const telephone = lireTelephone(b.telephone)
   const cin = text(b.cin, 'N° CIN', { required: true, max: 20 }).replace(/\s+/g, '')
   const type = id ? null : oneOf(b.type, TYPES_VEHICULE, 'Type de véhicule')
-  const immat = b.immatriculation ? String(b.immatriculation).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30) : null
+  const immatriculation = lireImmatriculation(b.immatriculation)
   const agenceId = Number(b.agence_id)
   assertAgence(u, agenceId)
-  const mode = oneOf(b.mode_paiement || 'especes', { especes: 1, mobile_money: 1 }, 'Mode de paiement')
-  let operateur = null
-  let numeroMm = null
-  if (mode === 'mobile_money') {
-    operateur = oneOf(b.operateur_mobile, REFERENTIELS.OPERATEURS, 'Opérateur Mobile Money')
-    numeroMm = normaliserTelephone(b.numero_mobile_money)
-    if (!numeroMm) throw regle('Numéro Mobile Money invalide.')
-  }
-  for (const [col, val, label] of [['telephone', telephone, 'ce téléphone'], ['cin', cin, 'ce N° CIN'], ['immatriculation', immat, 'cette immatriculation']]) {
-    if (!val) continue
-    const d = await queryOne(`SELECT code FROM conducteurs WHERE ${col} = ? AND id <> ?`, [val, id || 0])
-    if (d) throw regle(`Doublon : ${label} est déjà celui de ${d.code}.`)
-  }
-  return { nom, prenom, telephone, cin, type, immatriculation: immat, agence_id: agenceId, mode_paiement: mode, operateur_mobile: operateur, numero_mobile_money: numeroMm }
+  const paiement = lireModePaiement(b)
+  await refuserDoublon({ telephone, cin, immatriculation }, id || 0)
+  return { nom, prenom, telephone, cin, type, immatriculation, agence_id: agenceId, ...paiement }
 }
 
 r.post('/conducteurs', auth('conducteurs.creer', async (req, res, u) => {
   const v = await lireConducteur(req.body || {}, u, null)
   if (v.type === 'tuktuk' && !v.immatriculation) throw regle("L'immatriculation est obligatoire pour un tuk-tuk.")
+  const perso = await Perso.controler('conducteurs', req.body, req.body.perso)
   const photo = req.body.photo ? enregistrerImage(req.body.photo, 'photos', 'conducteur') : null
+  const recto = photoCin(req.body, 'cin_recto')
+  const verso = photoCin(req.body, 'cin_verso')
   const c = await transaction(async conn => {
-    const agence = await queryOne('SELECT * FROM agences WHERE id = ? FOR UPDATE', [v.agence_id], conn)
-    const { code, numero } = await codeConducteur(conn, agence, v.type)
-    const ins = await execute(`INSERT INTO conducteurs (code, numero, type, agence_id, nom, prenom, telephone, cin, immatriculation, photo, mode_paiement, operateur_mobile,
-      numero_mobile_money, statut, cree_par, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', ?, ?)`,
-    [code, numero, v.type, v.agence_id, v.nom, v.prenom, v.telephone, v.cin, v.immatriculation, photo, v.mode_paiement, v.operateur_mobile, v.numero_mobile_money, u.id, now()], conn)
-    await evenement('conducteur', 'inscription', `Inscription de ${code} ${nomComplet(v)} (${TYPES_VEHICULE[v.type]})`, { agence_id: v.agence_id, conducteur_id: ins.insertId, user_id: u.id }, null, conn)
-    return { id: ins.insertId, code }
+    const cree = await creerConducteur(conn, { ...v, photo, cin_recto: recto, cin_verso: verso }, u.id)
+    await Perso.ecrire(cree.id, perso, { conn })
+    return cree
   })
   await audit(req, u, 'creer', 'conducteurs', c.id, c.code)
   return c
@@ -241,11 +278,15 @@ r.put('/conducteurs/:id', auth('conducteurs.modifier', async (req, res, u) => {
   const c = await chargerConducteur(req.params.id, u)
   const v = await lireConducteur(req.body || {}, u, c.id)
   if (c.type === 'tuktuk' && !v.immatriculation) throw regle("L'immatriculation est obligatoire pour un tuk-tuk.")
+  const perso = await Perso.controler('conducteurs', { ...req.body, photo: req.body.photo || c.photo, cin_recto: req.body.cin_recto || c.cin_recto, cin_verso: req.body.cin_verso || c.cin_verso }, req.body.perso, c.id)
   const photo = req.body.photo ? enregistrerImage(req.body.photo, 'photos', 'conducteur') : c.photo
+  const recto = photoCin(req.body, 'cin_recto') || c.cin_recto
+  const verso = photoCin(req.body, 'cin_verso') || c.cin_verso
   // Changement d'agence : le code partenaire est conservé
   await execute(`UPDATE conducteurs SET nom = ?, prenom = ?, telephone = ?, cin = ?, immatriculation = ?, agence_id = ?, mode_paiement = ?, operateur_mobile = ?,
-    numero_mobile_money = ?, photo = ?, updated_at = ? WHERE id = ?`, [v.nom, v.prenom, v.telephone, v.cin, v.immatriculation, v.agence_id, v.mode_paiement,
-    v.operateur_mobile, v.numero_mobile_money, photo, now(), c.id])
+    numero_mobile_money = ?, photo = ?, cin_recto = ?, cin_verso = ?, updated_at = ? WHERE id = ?`, [v.nom, v.prenom, v.telephone, v.cin, v.immatriculation, v.agence_id, v.mode_paiement,
+    v.operateur_mobile, v.numero_mobile_money, photo, recto, verso, now(), c.id])
+  await Perso.ecrire(c.id, perso)
   await audit(req, u, 'modifier', 'conducteurs', c.id, c.code)
   return { ok: true }
 }))
@@ -269,6 +310,45 @@ r.post('/conducteurs/:id/charte', auth('conducteurs.modifier', async (req, res, 
   return { ok: true }
 }))
 
+// Logins des conducteurs (Conducteurs › Logins conducteurs)
+r.get('/acces-conducteurs', auth('conducteurs.modifier', async (req, res, u) => {
+  const s = scope(u, 'c', req.query.agence)
+  const q = like(req.query.q)
+  const etat = { ouvert: 'ac.actif = 1', sans: 'COALESCE(ac.actif, 0) = 0', jamais: 'ac.actif = 1 AND ac.derniere_connexion_le IS NULL' }[req.query.etat] || '1 = 1'
+  const w = where([[s.sql, ...s.params], ['(c.code LIKE ? OR c.nom LIKE ? OR c.prenom LIKE ? OR ac.identifiant LIKE ? OR c.telephone = ?)', ...(q ? [q, q, q, q, normaliserTelephone(req.query.q) || '§'] : [''])]])
+  return paginer(req, `SELECT c.id, c.code, c.nom, c.prenom, c.telephone, c.statut, a.nom AS agence, COALESCE(ac.actif, 0) AS actif, ac.identifiant, ac.provisoire, ac.derniere_connexion_le
+    FROM conducteurs c JOIN agences a ON a.id = c.agence_id LEFT JOIN conducteurs_acces ac ON ac.conducteur_id = c.id WHERE ${w.sql} AND ${etat}`, w.params, 'code')
+}))
+
+// Inscriptions déposées par les conducteurs
+r.get('/inscriptions', auth('inscriptions.valider', async (req, res, u) => ({
+  lignes: await Inscriptions.liste(u, ['approuvee', 'refusee'].includes(req.query.statut) ? req.query.statut : 'en_attente'),
+  reglages: can(u, 'parametres.modifier') ? {
+    ouverte: await P.get('inscription_ouverte'), validateurs: await P.validateursInscription(),
+    utilisateurs: await query("SELECT u.id, u.nom, r.libelle AS role FROM utilisateurs u LEFT JOIN roles r ON r.cle = u.role WHERE u.actif = 1 AND u.role <> 'super-admin' ORDER BY u.nom"),
+  } : null,
+})))
+r.put('/inscriptions/reglages', auth('parametres.modifier', async (req, res, u) => {
+  const ids = [...new Set((Array.isArray(req.body?.validateurs) ? req.body.validateurs : []).map(Number).filter(Number.isSafeInteger))].slice(0, 200)
+  const connus = (await query(`SELECT id, nom FROM utilisateurs WHERE actif = 1 AND role <> 'super-admin' AND id IN (${inList(ids)})`, ids))
+  await P.set('inscription_ouverte', req.body?.ouverte === true)
+  await P.set('inscription_validateurs', connus.map(x => x.id).join(','))
+  await audit(req, u, 'modifier', 'inscriptions', '', `Inscriptions ${req.body?.ouverte === true ? 'ouvertes' : 'fermées'} ; validateurs : ${connus.map(x => x.nom).join(', ') || 'super administrateurs seulement'}`)
+  return { ok: true }
+}))
+r.get('/inscriptions/:id/image/:nom', auth('inscriptions.valider', async (req, res, u) => {
+  const col = Object.keys(Inscriptions.IMAGES).find(k => k === req.params.nom)
+  if (!col) throw new ApiError(404, 'Image introuvable.')
+  return envoyerFichier(res, (await Inscriptions.charger(recordId(req.params.id), u))[col], 'no-store')
+}))
+r.post('/inscriptions/:id/approuver', auth('inscriptions.valider', async (req, res, u) => Inscriptions.approuver(req, recordId(req.params.id), u)))
+r.post('/inscriptions/:id/refuser', auth('inscriptions.valider', async (req, res, u) => { await Inscriptions.refuser(req, recordId(req.params.id), req.body?.motif, u); return { ok: true } }))
+
+// Espace conducteur : ouvrir (ou renouveler le mot de passe) et fermer l'accès
+r.post('/conducteurs/:id/acces', auth('conducteurs.modifier', async (req, res, u) => ouvrirAcces(req, await chargerConducteur(req.params.id, u), u)))
+r.put('/conducteurs/:id/acces', auth('conducteurs.modifier', async (req, res, u) => modifierIdentifiant(req, await chargerConducteur(req.params.id, u), u)))
+r.delete('/conducteurs/:id/acces', auth('conducteurs.modifier', async (req, res, u) => { await fermerAcces(req, await chargerConducteur(req.params.id, u), u); return { ok: true } }))
+
 r.post('/conducteurs/:id/blocage', auth('alertes.traiter', async (req, res, u) => {
   const c = await chargerConducteur(req.params.id, u)
   await transaction(conn => Alertes.bloquerCommissions(c, !c.commissions_bloquees, u.id, conn))
@@ -288,7 +368,15 @@ r.get('/fiches/conseillers', auth('fiches.creer', async (req, res, u) => {
 }))
 
 r.post('/fiches', auth('fiches.creer', async (req, res, u) => {
-  const f = await Fiches.creer(req.body || {}, u)
+  const b = req.body || {}
+  const tel = normaliserTelephone(b.telephone)
+  const connu = tel ? await queryOne('SELECT id FROM clients WHERE telephone = ?', [tel]) : null
+  const persoClient = await Perso.controler('clients', b, b.perso_client, connu?.id)
+  const persoFiche = await Perso.controler('fiches', b, b.perso)
+  const f = await Fiches.creer(b, u)
+  // Client déjà connu (peut-être d'un autre conducteur) : on complète ses informations sans rien écraser
+  await Perso.ecrire(f.client_id, persoClient, { completer: !!connu })
+  await Perso.ecrire(f.id, persoFiche)
   return { id: f.id, numero: f.numero, est_doublon: !!f.est_doublon }
 }))
 
@@ -309,10 +397,10 @@ r.get('/fiches', auth('fiches.lire', async (req, res, u) => {
       { label: 'Conducteur', value: 'conducteur_code' }, { label: 'Client', value: x => nomComplet({ nom: x.client_nom, prenom: x.client_prenom }) },
       { label: 'Téléphone', value: x => afficherTelephone(x.client_telephone) }, { label: 'Motif', value: x => lib(MOTIFS_VISITE, x.motif) },
       { label: 'Statut', value: x => lib(STATUTS_FICHE, x.statut) }, { label: 'Doublon', value: x => (x.est_doublon ? 'Oui' : '') },
-      { label: 'Date limite', value: x => dateFr(x.date_limite) },
-    ], await query(`${sql} ORDER BY f.date_visite DESC`, w.params))
+      { label: 'Date limite', value: x => dateFr(x.date_limite) }, ...await Perso.colonnesCsv('fiches'),
+    ], await Perso.attacher('fiches', await query(`${sql} ORDER BY f.date_visite DESC`, w.params)))
   }
-  return paginer(req, sql, w.params, 'f.date_visite DESC')
+  return avecPerso('fiches', await paginer(req, sql, w.params, 'f.date_visite DESC'))
 }))
 
 r.get('/fiches/:id', auth('fiches.lire', async (req, res, u) => {
@@ -324,10 +412,10 @@ r.get('/fiches/:id', auth('fiches.lire', async (req, res, u) => {
     WHERE f.id = ?`, [recordId(req.params.id)])
   if (!f) throw new ApiError(404, 'Fiche introuvable.')
   assertAgence(u, f.agence_id)
-  const ventes = (await query('SELECT * FROM ventes WHERE fiche_suivi_id = ? ORDER BY date_document', [f.id])).map(v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v), lignes: parseJson(v.lignes, []) }))
+  const ventes = (await query('SELECT * FROM ventes WHERE fiche_suivi_id = ? ORDER BY date_document', [f.id])).map(v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v), manuelle: estManuelle(v), lignes: parseJson(v.lignes, []) }))
   const commissions = (await query('SELECT * FROM commissions WHERE fiche_suivi_id = ? ORDER BY id', [f.id])).map(c => ({ ...c, controles: parseJson(c.controles, []) }))
   const chronologie = await query('SELECT e.*, u.nom AS user_nom FROM evenements e LEFT JOIN utilisateurs u ON u.id = e.user_id WHERE e.fiche_suivi_id = ? ORDER BY e.created_at, e.id', [f.id])
-  return { fiche: { ...f, produits_interet: parseJson(f.produits_interet, []) }, ventes, commissions, chronologie }
+  return { fiche: { ...f, perso: await Perso.valeurs('fiches', f.id), produits_interet: parseJson(f.produits_interet, []) }, ventes, commissions, chronologie }
 }))
 
 r.post('/fiches/valider-groupe', auth('fiches.valider', async (req, res, u) => Fiches.validerGroupe((req.body?.ids || []).slice(0, 200), u)))
@@ -354,10 +442,10 @@ r.get('/clients', auth('clients.lire', async (req, res, u) => {
       { label: 'Nom', value: 'nom' }, { label: 'Prénom', value: 'prenom' }, { label: 'Téléphone', value: x => afficherTelephone(x.telephone) },
       { label: 'Quartier', value: 'quartier' }, { label: 'Agence', value: 'agence' }, { label: 'Conducteur', value: 'conducteur_code' },
       { label: 'Attribué le', value: x => dateFr(x.attribue_le) }, { label: "Fin d'attribution", value: x => dateFr(x.attribution_fin) },
-      { label: 'Odoo', value: 'odoo_statut' }, { label: 'Visites', value: 'visites' },
-    ], await query(`${sql} ORDER BY cl.nom`, w.params))
+      { label: 'Odoo', value: 'odoo_statut' }, { label: 'Visites', value: 'visites' }, ...await Perso.colonnesCsv('clients'),
+    ], await Perso.attacher('clients', await query(`${sql} ORDER BY cl.nom`, w.params)))
   }
-  return paginer(req, sql, w.params, 'cl.created_at DESC')
+  return avecPerso('clients', await paginer(req, sql, w.params, 'cl.created_at DESC'))
 }))
 
 r.get('/clients/:id', auth('clients.lire', async (req, res, u) => {
@@ -366,9 +454,11 @@ r.get('/clients/:id', auth('clients.lire', async (req, res, u) => {
   if (!cl) throw new ApiError(404, 'Client introuvable.')
   assertAgence(u, cl.agence_id)
   return {
-    client: cl,
+    client: { ...cl, perso: await Perso.valeurs('clients', cl.id) },
     fiches: await query('SELECT f.id, f.numero, f.date_visite, f.statut, f.est_doublon, ct.code AS conducteur_code FROM fiches_suivi f JOIN conducteurs ct ON ct.id = f.conducteur_id WHERE f.client_id = ? ORDER BY f.date_visite DESC', [cl.id]),
-    ventes: (await query('SELECT * FROM ventes WHERE client_id = ? ORDER BY date_document DESC', [cl.id])).map(v => ({ ...v, etat_libelle: libelleEtat(v), lignes: undefined })),
+    ventes: (await Perso.attacher('achats', await query('SELECT v.*, a.validateur_vente_id FROM ventes v JOIN agences a ON a.id = v.agence_id WHERE v.client_id = ? ORDER BY v.date_document DESC', [cl.id]))).map(v => ({ ...v, etat_libelle: libelleEtat(v), manuelle: estManuelle(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateur_vente_id), lignes: undefined })),
+    fiches_achat: await VentesManuelles.fichesEligibles(cl.id),
+    validateur_vente: await VentesManuelles.validateurAgence(cl.agence_id).then(x => (x ? { id: x.id, nom: x.nom } : null)),
     commissions: await query('SELECT cm.*, ct.code AS conducteur_code FROM commissions cm JOIN conducteurs ct ON ct.id = cm.conducteur_id WHERE cm.client_id = ? ORDER BY cm.id DESC', [cl.id]),
     chronologie: await query('SELECT e.*, u.nom AS user_nom FROM evenements e LEFT JOIN utilisateurs u ON u.id = e.user_id WHERE e.client_id = ? ORDER BY e.created_at DESC, e.id DESC LIMIT 100', [cl.id]),
   }
@@ -379,8 +469,10 @@ r.put('/clients/:id', auth('clients.modifier', async (req, res, u) => {
   if (!cl) throw new ApiError(404, 'Client introuvable.')
   assertAgence(u, cl.agence_id)
   const b = req.body || {}
+  const perso = await Perso.controler('clients', b, b.perso, cl.id)
   await execute('UPDATE clients SET nom = ?, prenom = ?, quartier = ?, updated_at = ? WHERE id = ?',
     [text(b.nom, 'Nom', { required: true, max: 100 }), textOrNull(b.prenom, 'Prénom', { max: 100 }), textOrNull(b.quartier, 'Quartier', { max: 100 }), now(), cl.id])
+  await Perso.ecrire(cl.id, perso)
   await audit(req, u, 'modifier', 'clients', cl.id, cl.telephone)
   return { ok: true }
 }))
@@ -394,27 +486,50 @@ r.post('/clients/:id/odoo', auth('ventes.synchroniser', async (req, res, u) => {
   return { ok: true }
 }))
 
+// Achat conclu sans document Odoo : validé par le Responsable, crédite la commission du conducteur attributaire
+// Étape 1 : déclaration ; étape 2 : approbation ou refus par le validateur des ventes paramétré pour l'agence
+r.post('/clients/:id/achats', auth('fiches.creer', async (req, res, u) => {
+  const perso = await Perso.controler('achats', req.body || {}, req.body?.perso)
+  const r2 = await VentesManuelles.declarer(recordId(req.params.id), req.body, u)
+  await Perso.ecrire(r2.id, perso)
+  await audit(req, u, 'creer', 'ventes', r2.id, `Achat hors Odoo ${r2.reference} déclaré`)
+  return r2
+}))
+r.post('/ventes/:id/approuver', auth('ventes.lire', async (req, res, u) => {
+  const id = recordId(req.params.id)
+  const r2 = await VentesManuelles.approuver(id, u)
+  await audit(req, u, 'valider', 'ventes', id, `Achat hors Odoo ${r2.reference} validé`)
+  return r2
+}))
+r.post('/ventes/:id/refuser', auth('ventes.lire', async (req, res, u) => {
+  const id = recordId(req.params.id)
+  const r2 = await VentesManuelles.refuser(id, req.body?.motif, u)
+  await audit(req, u, 'rejeter', 'ventes', id, req.body?.motif)
+  return r2
+}))
+
 r.get('/ventes', auth('ventes.lire', async (req, res, u) => {
   const s = scope(u, 'v', req.query.agence)
   const p = req.query.du || req.query.au ? periode(req.query) : null
   const q = like(req.query.q)
   const w = where([[s.sql, ...s.params], ['v.type = ?', req.query.type], ['v.etat_paiement = ?', req.query.paiement],
+    [{ a_approuver: "v.odoo_modele = 'manuel' AND v.etat = 'draft'", manuel: "v.odoo_modele = 'manuel'", odoo: "v.odoo_modele <> 'manuel'" }[req.query.origine] || '1 = 1'],
     ['v.date_document BETWEEN ? AND ?', p?.du, p?.au], ['(v.reference LIKE ? OR cl.nom LIKE ? OR cl.telephone LIKE ? OR ct.code LIKE ?)', q, q, q, q]])
   const sql = `SELECT v.id, v.odoo_modele, v.odoo_id, v.type, v.reference, v.etat, v.etat_paiement, v.montant_total, v.montant_restant, v.niveau, v.niveau_par_defaut,
-      v.date_document, v.fiche_suivi_id, cl.id AS client_id, cl.nom AS client_nom, cl.prenom AS client_prenom, f.numero AS fiche, ct.code AS conducteur_code, a.nom AS agence
+      v.date_document, v.fiche_suivi_id, cl.id AS client_id, cl.nom AS client_nom, cl.prenom AS client_prenom, f.numero AS fiche, ct.code AS conducteur_code, a.nom AS agence, a.validateur_vente_id
     FROM ventes v JOIN clients cl ON cl.id = v.client_id JOIN agences a ON a.id = v.agence_id
     LEFT JOIN fiches_suivi f ON f.id = v.fiche_suivi_id LEFT JOIN conducteurs ct ON ct.id = f.conducteur_id WHERE ${w.sql}`
-  const map = v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v) })
+  const map = v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v), manuelle: estManuelle(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateur_vente_id) })
   if (exportCsv(req)) {
     assertCan(u, 'ventes.exporter')
     return sendCsv(res, 'ventes_odoo', [
-      { label: 'Référence', value: 'reference' }, { label: 'Type', value: x => TYPES_VENTE[x.type] }, { label: 'Date', value: x => dateFr(x.date_document) },
+      { label: 'Référence', value: 'reference' }, { label: 'Origine', value: x => (estManuelle(x) ? 'Validé hors Odoo' : 'Odoo') }, { label: 'Type', value: x => TYPES_VENTE[x.type] }, { label: 'Date', value: x => dateFr(x.date_document) },
       { label: 'Client', value: x => nomComplet({ nom: x.client_nom, prenom: x.client_prenom }) }, { label: 'Fiche', value: 'fiche' },
       { label: 'Conducteur', value: 'conducteur_code' }, { label: 'Agence', value: 'agence' }, { label: 'État', value: x => libelleEtat(x) },
-      { label: 'Montant', value: 'montant_total' }, { label: 'Reste dû', value: 'montant_restant' }, { label: 'Niveau', value: x => lib(NIVEAUX, x.niveau) },
-    ], await query(`${sql} ORDER BY v.date_document DESC`, w.params))
+      { label: 'Montant', value: 'montant_total' }, { label: 'Reste dû', value: 'montant_restant' }, { label: 'Niveau', value: x => lib(NIVEAUX, x.niveau) }, ...await Perso.colonnesCsv('achats'),
+    ], await Perso.attacher('achats', await query(`${sql} ORDER BY v.date_document DESC`, w.params)))
   }
-  const res2 = await paginer(req, sql, w.params, 'v.date_document DESC, v.id DESC')
+  const res2 = await avecPerso('achats', await paginer(req, sql, w.params, 'v.date_document DESC, v.id DESC'))
   return { ...res2, rows: res2.rows.map(map) }
 }))
 
@@ -441,8 +556,9 @@ r.get('/commissions', auth('commissions.lire', async (req, res, u) => {
   const s = scope(u, 'cm', req.query.agence)
   const p = req.query.du || req.query.au ? periode(req.query) : null
   const q = like(req.query.q)
-  const w = where([[s.sql, ...s.params], ['cm.statut = ?', req.query.statut], ['cm.type = ?', req.query.type], ['cm.conducteur_id = ?', req.query.conducteur],
+  const filtres = statut => where([[s.sql, ...s.params], ['cm.statut = ?', statut], ['cm.type = ?', req.query.type], ['cm.conducteur_id = ?', req.query.conducteur],
     ['cm.created_at BETWEEN ? AND ?', p?.debut, p?.fin], ['(ct.code LIKE ? OR cl.nom LIKE ? OR f.numero LIKE ?)', q, q, q]])
+  const w = filtres(req.query.statut)
   const sql = `SELECT cm.*, ct.code AS conducteur_code, ct.nom AS conducteur_nom, ct.prenom AS conducteur_prenom, cl.nom AS client_nom, cl.prenom AS client_prenom,
       f.numero AS fiche, f.saisi_par, v.reference AS vente_reference, a.nom AS agence, uv.nom AS valide_par_nom, pa.numero AS paiement_numero
     FROM commissions cm JOIN conducteurs ct ON ct.id = cm.conducteur_id JOIN clients cl ON cl.id = cm.client_id JOIN agences a ON a.id = cm.agence_id
@@ -459,8 +575,9 @@ r.get('/commissions', auth('commissions.lire', async (req, res, u) => {
     ], await query(`${sql} ORDER BY cm.id DESC`, w.params))
   }
   const page = await paginer(req, sql, w.params, 'cm.id DESC')
+  const t = filtres() // les cartes montrent tous les statuts, même quand la liste n'en montre qu'un
   const totaux = await query(`SELECT cm.statut, COUNT(*) AS nb, SUM(cm.montant) AS total FROM commissions cm JOIN conducteurs ct ON ct.id = cm.conducteur_id JOIN clients cl ON cl.id = cm.client_id
-    LEFT JOIN fiches_suivi f ON f.id = cm.fiche_suivi_id WHERE ${w.sql} GROUP BY cm.statut`, w.params)
+    LEFT JOIN fiches_suivi f ON f.id = cm.fiche_suivi_id WHERE ${t.sql} GROUP BY cm.statut`, t.params)
   return { ...page, rows: page.rows.map(c => ({ ...c, controles: parseJson(c.controles, []) })), totaux }
 }))
 r.post('/commissions/valider-groupe', auth('commissions.valider', async (req, res, u) => Commissions.validerGroupe((req.body?.ids || []).slice(0, 500), u)))
@@ -469,7 +586,7 @@ r.post('/commissions/:id/rejeter', auth('commissions.valider', async (req, res, 
 
 r.get('/paiements/etat', auth('paiements.lire', async (req, res, u) => {
   const ids = req.query.agence ? u.agenceIds.filter(i => i === Number(req.query.agence)) : u.agenceIds
-  return { lignes: await Paiements.etat(ids), jour_paiement: await P.entier('jour_paiement') }
+  return { lignes: await Paiements.etat(ids), demandes: await Demandes.liste(ids), jour_paiement: await P.entier('jour_paiement') }
 }))
 r.get('/paiements', auth('paiements.lire', async (req, res, u) => {
   const s = scope(u, 'p', req.query.agence)
@@ -490,6 +607,7 @@ r.get('/paiements', auth('paiements.lire', async (req, res, u) => {
   }
   return paginer(req, sql, w.params, 'p.paye_le DESC')
 }))
+r.post('/paiements/demandes/:id/refuser', auth('paiements.payer', async (req, res, u) => { await Demandes.refuser(recordId(req.params.id), req.body?.motif, u); return { ok: true } }))
 r.get('/paiements/:id/signature', auth('paiements.lire', async (req, res, u) => {
   const p = await queryOne('SELECT agence_id, signature FROM paiements WHERE id = ?', [recordId(req.params.id)])
   if (!p) throw new ApiError(404, 'Paiement introuvable.')
@@ -606,20 +724,21 @@ r.get('/audit', auth('audit.lire', async (req, res, u) => {
 // =====================================================================
 // Agences
 // =====================================================================
-r.get('/agences', auth('agences.lire', async (req, res, u) => query(`SELECT a.*, u.nom AS responsable,
+r.get('/agences', auth('agences.lire', async (req, res, u) => Perso.attacher('agences', await query(`SELECT a.*, u.nom AS responsable,
     (SELECT COUNT(*) FROM conducteurs c WHERE c.agence_id = a.id AND c.statut = 'actif') AS conducteurs_actifs,
     (SELECT COUNT(*) FROM fiches_suivi f WHERE f.agence_id = a.id AND f.date_visite >= ?) AS visites_mois,
     (SELECT COUNT(*) FROM utilisateurs x JOIN agence_utilisateur au ON au.user_id = x.id WHERE au.agence_id = a.id AND x.actif = 1) AS utilisateurs
-  FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id WHERE a.id IN (${inList(u.agenceIds)}) ORDER BY a.nom`, [`${today().slice(0, 8)}01 00:00:00`, ...u.agenceIds])))
+  FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id WHERE a.id IN (${inList(u.agenceIds)}) ORDER BY a.nom`, [`${today().slice(0, 8)}01 00:00:00`, ...u.agenceIds]))))
 
 r.get('/agences/:id', auth('agences.lire', async (req, res, u) => {
   const id = recordId(req.params.id)
   assertAgence(u, id)
-  const a = await queryOne('SELECT a.*, u.nom AS responsable FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id WHERE a.id = ?', [id])
+  const a = await queryOne(`SELECT a.*, u.nom AS responsable, vv.nom AS validateur_vente FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id
+    LEFT JOIN utilisateurs vv ON vv.id = a.validateur_vente_id WHERE a.id = ?`, [id])
   if (!a) throw new ApiError(404, 'Agence introuvable.')
   const p = periode({})
   return {
-    agence: a, indicateurs: await Stats.indicateurs([id], p.debut, p.fin),
+    agence: { ...a, perso: await Perso.valeurs('agences', id) }, indicateurs: await Stats.indicateurs([id], p.debut, p.fin),
     utilisateurs: await query('SELECT x.id, x.nom, x.email, x.role FROM utilisateurs x JOIN agence_utilisateur au ON au.user_id = x.id WHERE au.agence_id = ? ORDER BY x.nom', [id]),
     top: await Stats.topConducteurs([id], p.debut, p.fin, null, 5),
   }
@@ -631,13 +750,15 @@ async function lireAgence(b) {
   const tel = b.telephone ? normaliserTelephone(b.telephone) : null
   if (b.telephone && !tel) throw regle('Téléphone invalide.')
   return [text(b.nom, 'Nom', { required: true, max: 150 }), code, textOrNull(b.ville, 'Ville', { max: 100 }), textOrNull(b.adresse, 'Adresse', { max: 200 }),
-    tel, textOrNull(b.horaires, 'Horaires', { max: 150 }), Number(b.responsable_id) || null, b.statut === 'fermee' ? 'fermee' : 'active', textOrNull(b.odoo_nom, 'Nom Odoo', { max: 150 })]
+    tel, textOrNull(b.horaires, 'Horaires', { max: 150 }), Number(b.responsable_id) || null, b.statut === 'fermee' ? 'fermee' : 'active', textOrNull(b.odoo_nom, 'Nom Odoo', { max: 150 }), Number(b.validateur_vente_id) || null]
 }
 r.post('/agences', auth('agences.creer', async (req, res, u) => {
   const v = await lireAgence(req.body || {})
+  const perso = await Perso.controler('agences', req.body, req.body.perso)
   try {
-    const ins = await execute('INSERT INTO agences (nom, code, ville, adresse, telephone, horaires, responsable_id, statut, odoo_nom, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...v, now()])
-    if (v[6]) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [ins.insertId, v[6]])
+    const ins = await execute('INSERT INTO agences (nom, code, ville, adresse, telephone, horaires, responsable_id, statut, odoo_nom, validateur_vente_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...v, now()])
+    for (const uid of [v[6], v[9]].filter(Boolean)) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [ins.insertId, uid])
+    await Perso.ecrire(ins.insertId, perso)
     await audit(req, u, 'creer', 'agences', ins.insertId, v[0])
     return { id: ins.insertId }
   } catch (e) {
@@ -649,17 +770,19 @@ r.put('/agences/:id', auth('agences.modifier', async (req, res, u) => {
   const id = recordId(req.params.id)
   assertAgence(u, id)
   const v = await lireAgence(req.body || {})
+  const perso = await Perso.controler('agences', req.body, req.body.perso, id)
   const ancien = await queryOne('SELECT code FROM agences WHERE id = ?', [id])
   if (ancien && ancien.code !== v[1] && await queryOne('SELECT id FROM conducteurs WHERE agence_id = ? LIMIT 1', [id])) {
     throw regle("Le code d'une agence qui a déjà des conducteurs ne peut plus changer (il figure dans leurs codes partenaires).")
   }
   try {
-    await execute('UPDATE agences SET nom = ?, code = ?, ville = ?, adresse = ?, telephone = ?, horaires = ?, responsable_id = ?, statut = ?, odoo_nom = ?, updated_at = ? WHERE id = ?', [...v, now(), id])
+    await execute('UPDATE agences SET nom = ?, code = ?, ville = ?, adresse = ?, telephone = ?, horaires = ?, responsable_id = ?, statut = ?, odoo_nom = ?, validateur_vente_id = ?, updated_at = ? WHERE id = ?', [...v, now(), id])
   } catch (e) {
     if (e.code === 'ER_DUP_ENTRY') throw new ApiError(409, 'Ce code agence existe déjà.')
     throw e
   }
-  if (v[6]) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [id, v[6]])
+  for (const uid of [v[6], v[9]].filter(Boolean)) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [id, uid])
+  await Perso.ecrire(id, perso)
   await audit(req, u, 'modifier', 'agences', id, v[0])
   return { ok: true }
 }))
@@ -701,8 +824,9 @@ r.put('/baremes', auth('parametres.modifier', async (req, res, u) => {
     if (!NIVEAUX[b.niveau] || !Number.isInteger(m) || m < 0) throw regle('Montant de barème invalide.')
     await execute('UPDATE baremes SET montant = ?, libelle = ? WHERE niveau = ?', [m, text(b.libelle, 'Libellé', { required: true, max: 150 }), b.niveau])
   }
-  await audit(req, u, 'modifier', 'baremes', '', 'Barème modifié')
-  return { ok: true }
+  const r2 = await Commissions.appliquerBareme(u)
+  await audit(req, u, 'modifier', 'baremes', '', `Barème modifié, ${r2.nb} commission(s) recalculée(s), écart ${r2.ecart} Ar`)
+  return { ok: true, ...r2 }
 }))
 r.post('/produits', auth('parametres.modifier', async (req, res, u) => {
   const b = req.body || {}
@@ -726,6 +850,115 @@ r.put('/modeles-email/:cle', auth('parametres.modifier', async (req, res, u) => 
 }))
 r.post('/mail/test', auth('parametres.modifier', async (req, res, u) => {
   try { await envoyerTest(req.body?.to || u.email) } catch (e) { throw new ApiError(502, e.message) }
+  return { ok: true }
+}))
+
+// =====================================================================
+// Personnalisation sans développement
+// =====================================================================
+r.get('/personnalisation', auth('parametres.lire', () => Perso.pourAdministration()))
+r.put('/personnalisation/page', auth('parametres.modifier', async (req, res, u) => {
+  await Perso.reglerPage(String(req.body?.chemin || ''), req.body || {})
+  await audit(req, u, 'modifier', 'personnalisation', req.body.chemin, 'Page')
+  return { ok: true }
+}))
+r.put('/personnalisation/formulaires/:entite', auth('parametres.modifier', async (req, res, u) => {
+  await Perso.reglerChamps(req.params.entite, req.body?.champs)
+  await audit(req, u, 'modifier', 'personnalisation', req.params.entite, 'Champs du formulaire')
+  return { ok: true }
+}))
+r.put('/personnalisation/listes/:nom', auth('parametres.modifier', async (req, res, u) => {
+  await Perso.reglerListe(req.params.nom, req.body?.valeurs)
+  await audit(req, u, 'modifier', 'personnalisation', req.params.nom, 'Libellés de liste')
+  return { ok: true }
+}))
+r.put('/personnalisation/champs/ordre', auth('parametres.modifier', async req => { await Perso.ordonnerChamps(req.body?.ids); return { ok: true } }))
+r.post('/personnalisation/champs', auth('parametres.modifier', async (req, res, u) => {
+  const c = await Perso.enregistrerChamp(req.body || {})
+  await audit(req, u, 'creer', 'champs_perso', c.id, c.libelle)
+  return c
+}))
+r.put('/personnalisation/champs/:id', auth('parametres.modifier', async (req, res, u) => {
+  const c = await Perso.enregistrerChamp(req.body || {}, recordId(req.params.id))
+  await audit(req, u, 'modifier', 'champs_perso', c.id, c.libelle)
+  return c
+}))
+r.delete('/personnalisation/champs/:id', auth('parametres.modifier', async (req, res, u) => {
+  await Perso.supprimerChamp(recordId(req.params.id))
+  await audit(req, u, 'supprimer', 'champs_perso', req.params.id)
+  return { ok: true }
+}))
+const clesRoles = async () => (await roles()).map(x => x.cle)
+r.post('/personnalisation/pages', auth('parametres.modifier', async (req, res, u) => {
+  const p = await Perso.enregistrerPage(req.body || {}, await clesRoles())
+  await audit(req, u, 'creer', 'pages_perso', p.id, p.titre)
+  return p
+}))
+r.put('/personnalisation/pages/:id', auth('parametres.modifier', async (req, res, u) => {
+  const p = await Perso.enregistrerPage(req.body || {}, await clesRoles(), recordId(req.params.id))
+  await audit(req, u, 'modifier', 'pages_perso', p.id, p.titre)
+  return p
+}))
+r.delete('/personnalisation/pages/:id', auth('parametres.modifier', async (req, res, u) => {
+  await Perso.supprimerPage(recordId(req.params.id))
+  await audit(req, u, 'supprimer', 'pages_perso', req.params.id)
+  return { ok: true }
+}))
+
+// Enregistrements des pages ajoutées (droits par rôle réglés sur la page, portée par agence)
+r.get('/pages/:id/enregistrements', auth(null, async (req, res, u) => {
+  const p = await Perso.ouvrirPage(recordId(req.params.id), u)
+  const s = scope(u, 'e', req.query.agence)
+  const q = like(req.query.q)
+  const w = where([['e.page_id = ?', p.id], [s.sql, ...s.params], ['EXISTS (SELECT 1 FROM champs_valeurs x WHERE x.objet_id = e.id AND x.champ_id IN (SELECT id FROM champs_perso WHERE entite = ?) AND x.valeur LIKE ?)', q ? p.entite : '', q]])
+  const sql = `SELECT e.id, e.agence_id, e.created_at, e.updated_at, a.nom AS agence, us.nom AS cree_par_nom FROM pages_enregistrements e JOIN agences a ON a.id = e.agence_id
+    LEFT JOIN utilisateurs us ON us.id = e.cree_par WHERE ${w.sql}`
+  if (exportCsv(req)) {
+    return sendCsv(res, `page_${p.id}`, [{ label: 'Date', value: x => dateFr(x.created_at) }, { label: 'Agence', value: 'agence' }, ...await Perso.colonnesCsv(p.entite), { label: 'Saisi par', value: 'cree_par_nom' }],
+      await Perso.attacher(p.entite, await query(`${sql} ORDER BY e.id DESC`, w.params)))
+  }
+  return avecPerso(p.entite, await paginer(req, sql, w.params, 'e.id DESC'))
+}))
+async function chargerEnregistrement(req, u) {
+  const p = await Perso.ouvrirPage(recordId(req.params.id), u, true)
+  const e = await queryOne('SELECT * FROM pages_enregistrements WHERE id = ? AND page_id = ?', [recordId(req.params.enr), p.id])
+  if (!e) throw new ApiError(404, 'Enregistrement introuvable.')
+  assertAgence(u, e.agence_id)
+  return [p, e]
+}
+r.post('/pages/:id/enregistrements', auth(null, async (req, res, u) => {
+  const p = await Perso.ouvrirPage(recordId(req.params.id), u, true)
+  const agenceId = Number(req.body?.agence_id)
+  assertAgence(u, agenceId)
+  const vals = await Perso.controler(p.entite, null, req.body.perso)
+  if (!vals.some(([, v]) => v != null)) throw regle('Remplissez au moins un champ.')
+  const id = await transaction(async conn => {
+    const ins = await execute('INSERT INTO pages_enregistrements (page_id, agence_id, cree_par, created_at) VALUES (?, ?, ?, ?)', [p.id, agenceId, u.id, now()], conn)
+    await Perso.ecrire(ins.insertId, vals, { conn })
+    return ins.insertId
+  })
+  await audit(req, u, 'creer', 'pages_enregistrements', id, p.titre)
+  return { id }
+}))
+r.put('/pages/:id/enregistrements/:enr', auth(null, async (req, res, u) => {
+  const [p, e] = await chargerEnregistrement(req, u)
+  const agenceId = Number(req.body?.agence_id)
+  assertAgence(u, agenceId)
+  const vals = await Perso.controler(p.entite, null, req.body.perso, e.id)
+  await transaction(async conn => {
+    await execute('UPDATE pages_enregistrements SET agence_id = ?, updated_at = ? WHERE id = ?', [agenceId, now(), e.id], conn)
+    await Perso.ecrire(e.id, vals, { conn })
+  })
+  await audit(req, u, 'modifier', 'pages_enregistrements', e.id, p.titre)
+  return { ok: true }
+}))
+r.delete('/pages/:id/enregistrements/:enr', auth(null, async (req, res, u) => {
+  const [p, e] = await chargerEnregistrement(req, u)
+  await transaction(async conn => {
+    await execute('DELETE FROM champs_valeurs WHERE objet_id = ? AND champ_id IN (SELECT id FROM champs_perso WHERE entite = ?)', [e.id, p.entite], conn)
+    await execute('DELETE FROM pages_enregistrements WHERE id = ?', [e.id], conn)
+  })
+  await audit(req, u, 'supprimer', 'pages_enregistrements', e.id, p.titre)
   return { ok: true }
 }))
 

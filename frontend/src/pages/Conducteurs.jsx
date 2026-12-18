@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, post, put, qs, exportUrl, docUrl, lireImage } from '../lib/api.js'
+import { api, post, put, del, qs, exportUrl, docUrl, lireImage } from '../lib/api.js'
 import { ariary, dateFr, tel, nomComplet } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
   useApp, useCan, useApi, useFilters, useAction, PageHead, Card, DataTable, Pagination, Toolbar, SearchBox, Select, AgenceSelect,
   Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, DL, Tabs, Stat, Icon, Info, SignaturePad, Check,
 } from '../components/ui.jsx'
+import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
 
 export default function Conducteurs({ path, params }) {
   if (path === '/conducteurs/nouveau') return <Formulaire />
@@ -16,6 +17,7 @@ export default function Conducteurs({ path, params }) {
 
 function Liste() {
   const { ref } = useApp()
+  const form = useFormulaire('conducteurs')
   const can = useCan()
   const [f, set] = useFilters({ statut: '' })
   const { data, error, loading, reload } = useApi(`conducteurs${qs(f)}`)
@@ -37,10 +39,10 @@ function Liste() {
           <DataTable rows={data?.rows} empty="Aucun conducteur." onRow={r => navigate(`/conducteurs/${r.id}`)} columns={[
             { label: 'Code', render: r => <><b>{r.code}</b><div className="muted small">{ref.TYPES_VEHICULE[r.type]}</div></> },
             { label: 'Nom', render: r => nomComplet(r.nom, r.prenom) },
-            { label: 'Téléphone', render: r => tel(r.telephone) },
-            { label: 'Immatriculation', render: r => r.immatriculation || '—' },
+            { label: 'Téléphone', champ: 'conducteurs.telephone', render: r => tel(r.telephone) },
+            { label: 'Immatriculation', champ: 'conducteurs.immatriculation', render: r => r.immatriculation || '—' },
             { label: 'Agence', key: 'agence' },
-            { label: 'Visites', key: 'visites', num: true }, { label: 'Acheteurs', key: 'acheteurs', num: true },
+            { label: 'Visites', key: 'visites', num: true }, { label: 'Acheteurs', key: 'acheteurs', num: true }, ...form.colonnes,
             { label: 'Statut', render: r => <><Badge statut={r.statut} refName="STATUTS_CONDUCTEUR" />{r.commissions_bloquees ? <Badge statut="bloquee">Commissions bloquées</Badge> : null}{!r.charte_signee_le ? <Badge tone="orange">Charte non signée</Badge> : null}</> },
           ]} />
         )}
@@ -50,10 +52,45 @@ function Liste() {
   )
 }
 
+const FACES = [['recto', 'cin_recto', 'Recto'], ['verso', 'cin_verso', 'Verso']]
+
+/** Carte d'identité recto verso ; un clic agrandit */
+function CarteCin({ c, reload }) {
+  const can = useCan()
+  const form = useFormulaire('conducteurs')
+  const [busy, run] = useAction()
+  const [grande, setGrande] = useState(null)
+  const faces = FACES.filter(([, cle]) => form.visible(cle))
+  if (!faces.length) return null
+  const url = face => `/api/conducteurs/${c.id}/cin/${face}?v=${encodeURIComponent(c.updated_at || '')}`
+  const choisir = face => async e => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (file) await run(face, async () => put(`conducteurs/${c.id}/cin/${face}`, { photo: await lireImage(file, 1600) }), `CIN (${face}) enregistrée.`, reload)
+  }
+  return (
+    <Card title={`${form.libelle('cin', 'N° CIN')} : ${c.cin}`}>
+      <div className="cin">
+        {faces.map(([face, cle, libelle]) => (
+          <figure key={face}>
+            {c[cle] ? <button type="button" onClick={() => setGrande([face, libelle])} title={`Agrandir le ${face}`}><img src={url(face)} alt={`CIN de ${c.code}, ${face}`} /></button>
+              : <div className="cin-vide"><Icon name="badge" size={32} /><span>{libelle} non enregistré</span></div>}
+            <figcaption><b>{libelle}</b>
+              {can('conducteurs.modifier') && <label className={`btn btn-ghost${busy === face ? ' occupe' : ''}`}>{busy === face ? <span className="spin" /> : <Icon name={c[cle] ? 'edit' : 'add'} />}<span>{c[cle] ? 'Remplacer' : 'Ajouter'}</span><input type="file" accept="image/*" className="invisible" aria-label={`Photo de la CIN, ${face}`} onChange={choisir(face)} disabled={busy === face} /></label>}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      {grande && <Modal wide title={`CIN de ${c.code} — ${grande[1]}`} onClose={() => setGrande(null)}><img src={url(grande[0])} alt={`CIN de ${c.code}, ${grande[0]}`} className="cin-grande" /></Modal>}
+    </Card>
+  )
+}
+
 function Formulaire({ id }) {
   const { ref, agences, toast } = useApp()
   const [v, setV] = useState({ type: 'tuktuk', mode_paiement: 'especes', agence_id: agences[0]?.id ? String(agences[0].id) : '' })
   const [photo, setPhoto] = useState(null)
+  const [cin, setCin] = useState({})
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const set = (k, x) => setV(o => ({ ...o, [k]: x }))
@@ -61,11 +98,12 @@ function Formulaire({ id }) {
     if (id) api(`conducteurs/${id}`).then(d => { const c = d.conducteur; setV({ ...c, telephone: tel(c.telephone), numero_mobile_money: c.numero_mobile_money ? tel(c.numero_mobile_money) : '', agence_id: String(c.agence_id) }) }).catch(setError)
   }, [id])
   const choisirPhoto = async e => { const file = e.target.files?.[0]; if (file) setPhoto(await lireImage(file).catch(err => { setError(err); return null })) }
+  const choisirCin = cle => async e => { const file = e.target.files?.[0]; if (file) { const image = await lireImage(file, 1600).catch(err => { setError(err); return null }); setCin(o => ({ ...o, [cle]: image })) } }
   const enregistrer = async () => {
     setBusy(true)
     setError(null)
     try {
-      const body = { ...v, photo: photo || undefined }
+      const body = { ...v, photo: photo || undefined, cin_recto: cin.cin_recto || undefined, cin_verso: cin.cin_verso || undefined }
       if (id) { await put(`conducteurs/${id}`, body); toast('Conducteur modifié.'); navigate(`/conducteurs/${id}`) } else {
         const r = await post('conducteurs', body)
         toast(`Conducteur inscrit avec le code ${r.code}. Faites signer la charte et imprimez la carte partenaire.`)
@@ -79,20 +117,27 @@ function Formulaire({ id }) {
       <ErrorBox error={error} />
       <Card>
         <div className="form-grid">
-          {!id && <Field label="Type de véhicule" required><Select value={v.type} onChange={x => set('type', x)} options={ref.TYPES_VEHICULE} /></Field>}
-          <Field label="Agence" required hint={id ? 'Le code partenaire est conservé en cas de changement' : 'Le code partenaire est attribué automatiquement'}><Select value={v.agence_id} onChange={x => set('agence_id', x)} options={agences.filter(a => a.statut === 'active' || String(a.id) === v.agence_id).map(a => ({ value: String(a.id), label: a.nom }))} placeholder="—" /></Field>
-          <Field label="Nom" required><Input value={v.nom} onChange={x => set('nom', x)} /></Field>
-          <Field label="Prénom"><Input value={v.prenom} onChange={x => set('prenom', x)} /></Field>
-          <Field label="Téléphone" required><Input value={v.telephone} onChange={x => set('telephone', x)} placeholder="034 12 345 67" inputMode="tel" /></Field>
-          <Field label="N° CIN" required><Input value={v.cin} onChange={x => set('cin', x)} /></Field>
-          <Field label="Immatriculation" required={(id ? v.type : v.type) === 'tuktuk'}><Input value={v.immatriculation} onChange={x => set('immatriculation', x)} /></Field>
-          <Field label="Photo" hint="Pour la carte partenaire"><input type="file" accept="image/*" capture="user" className="input" onChange={choisirPhoto} /></Field>
+          {!id && <Field champ="conducteurs.type" label="Type de véhicule" required><Select value={v.type} onChange={x => set('type', x)} options={ref.TYPES_VEHICULE} /></Field>}
+          <Field champ="conducteurs.agence_id" label="Agence" required hint={id ? 'Le code partenaire est conservé en cas de changement' : 'Le code partenaire est attribué automatiquement'}><Select value={v.agence_id} onChange={x => set('agence_id', x)} options={agences.filter(a => a.statut === 'active' || String(a.id) === v.agence_id).map(a => ({ value: String(a.id), label: a.nom }))} placeholder="—" /></Field>
+          <Field champ="conducteurs.nom" label="Nom" required><Input value={v.nom} onChange={x => set('nom', x)} /></Field>
+          <Field champ="conducteurs.prenom" label="Prénom"><Input value={v.prenom} onChange={x => set('prenom', x)} /></Field>
+          <Field champ="conducteurs.telephone" label="Téléphone" required><Input value={v.telephone} onChange={x => set('telephone', x)} placeholder="034 12 345 67" inputMode="tel" /></Field>
+          <Field champ="conducteurs.cin" label="N° CIN" required><Input value={v.cin} onChange={x => set('cin', x)} /></Field>
+          <Field champ="conducteurs.immatriculation" label="Immatriculation" required={(id ? v.type : v.type) === 'tuktuk'}><Input value={v.immatriculation} onChange={x => set('immatriculation', x)} /></Field>
+          <Field champ="conducteurs.photo" label="Photo" hint="Pour la carte partenaire"><input type="file" accept="image/*" capture="user" className="input" onChange={choisirPhoto} /></Field>
           {photo && <img src={photo} alt="" className="photo-apercu" />}
-          <Field label="Mode de paiement" required><Select value={v.mode_paiement} onChange={x => set('mode_paiement', x)} options={ref.MODES_PAIEMENT_CONDUCTEUR} /></Field>
+          {FACES.map(([face, cle, libelle]) => (
+            <Field key={cle} champ={`conducteurs.${cle}`} label={`Photo de la CIN (${face})`} hint={v[cle] === true ? `${libelle} déjà enregistré : choisissez un fichier pour le remplacer` : undefined}>
+              <input type="file" accept="image/*" className="input" onChange={choisirCin(cle)} />
+              {cin[cle] && <img src={cin[cle]} alt={`Aperçu du ${face}`} className="cin-apercu" />}
+            </Field>
+          ))}
+          <Field champ="conducteurs.mode_paiement" label="Mode de paiement" required><Select value={v.mode_paiement} onChange={x => set('mode_paiement', x)} options={ref.MODES_PAIEMENT_CONDUCTEUR} /></Field>
           {v.mode_paiement === 'mobile_money' && <>
-            <Field label="Opérateur" required><Select value={v.operateur_mobile} onChange={x => set('operateur_mobile', x)} options={ref.OPERATEURS} placeholder="—" /></Field>
-            <Field label="Numéro Mobile Money" required><Input value={v.numero_mobile_money} onChange={x => set('numero_mobile_money', x)} inputMode="tel" /></Field>
+            <Field champ="conducteurs.operateur_mobile" label="Opérateur" required><Select value={v.operateur_mobile} onChange={x => set('operateur_mobile', x)} options={ref.OPERATEURS} placeholder="—" /></Field>
+            <Field champ="conducteurs.numero_mobile_money" label="Numéro Mobile Money" required><Input value={v.numero_mobile_money} onChange={x => set('numero_mobile_money', x)} inputMode="tel" /></Field>
           </>}
+          <ChampsAjoutes entite="conducteurs" value={v.perso} onChange={x => set('perso', x)} />
         </div>
         <div className="form-actions"><Button icon="save" busy={busy} onClick={enregistrer}>{id ? 'Enregistrer' : 'Inscrire'}</Button></div>
       </Card>
@@ -108,10 +153,12 @@ function FicheConducteur({ id }) {
   const [modale, setModale] = useState(null)
   const [busy, run] = useAction()
   const { data, error, loading, reload } = useApi(`conducteurs/${id}`)
+  const form = useFormulaire('conducteurs')
+  const voir = o => () => { setOnglet(o); setPage(1); document.getElementById('onglets')?.scrollIntoView({ behavior: 'smooth' }) }
   const tab = useApi(`conducteurs/${id}/onglet/${onglet}?page=${page}`, [data])
   if (loading && !data) return <Loading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
-  const { conducteur: c, stats: s, apercu } = data
+  const { conducteur: c, stats: s, apercu, acces, demande } = data
   const colonnes = {
     visites: [{ label: 'Fiche', render: r => <b>{r.numero}</b> }, { label: 'Date', render: r => dateFr(r.date_visite) }, { label: 'Client', render: r => <>{nomComplet(r.client_nom, r.client_prenom)}<div className="muted small">{tel(r.client_telephone)}</div></> },
       { label: 'Statut', render: r => <><Badge statut={r.statut} refName="STATUTS_FICHE" />{r.est_doublon ? <Badge statut="rejetee">Doublon</Badge> : null}</> }],
@@ -127,7 +174,7 @@ function FicheConducteur({ id }) {
   const onRow = { visites: r => navigate(`/fiches/${r.id}`), clients: r => navigate(`/clients/${r.id}`) }
   return (
     <>
-      <PageHead title={c.code} subtitle={`${nomComplet(c.nom, c.prenom)} — ${ref.TYPES_VEHICULE[c.type]}, agence ${c.agence}`} back="/conducteurs">
+      <PageHead title={nomComplet(c.nom, c.prenom)} subtitle={`${c.code} — ${ref.TYPES_VEHICULE[c.type]}, ${c.agence}`} back="/conducteurs">
         <Badge statut={c.statut} refName="STATUTS_CONDUCTEUR" />
         {can('fiches.creer') && c.statut === 'actif' && <Button icon="person_add" onClick={() => navigate(`/fiches/nouvelle?conducteur=${c.id}`)}>Nouveau client</Button>}
         {can('paiements.payer') && <Button icon="payments" onClick={() => setModale('payer')}>Payer</Button>}
@@ -138,20 +185,22 @@ function FicheConducteur({ id }) {
       {c.statut !== 'actif' && <Info tone="rouge" icon="block">{ref.STATUTS_CONDUCTEUR[c.statut]}{c.motif_statut ? ` : ${c.motif_statut}` : ''}</Info>}
       {c.commissions_bloquees ? <Info tone="rouge" icon="lock">Les commissions de ce conducteur sont bloquées.</Info> : null}
       {!c.charte_signee_le && <Info tone="orange" icon="draw">La charte n’est pas encore signée. {can('conducteurs.modifier') && <Button variant="ghost" onClick={() => setModale('charte')}>Faire signer</Button>}</Info>}
+      {demande && <Info icon="send">Paiement de <b>{ariary(demande.montant)}</b> demandé par le conducteur le {dateFr(demande.created_at)}.</Info>}
       <div className="stats">
-        <Stat icon="directions_walk" label="Visites" value={s.visites} hint={`${s.clients} client(s) attribué(s)`} />
-        <Stat icon="shopping_cart" label="Clients acheteurs" value={s.acheteurs} tone="green" />
-        <Stat icon="hourglass_top" label="À valider" value={ariary(s.a_valider)} hint={`${s.nb_a_valider} commission(s)`} tone="amber" />
-        <Stat icon="account_balance_wallet" label="À payer" value={ariary(s.a_payer)} hint={s.bloque ? `${ariary(s.bloque)} bloqués` : null} tone="violet" />
-        <Stat icon="paid" label="Déjà payé" value={ariary(s.paye)} hint={`${s.nb_paiements} paiement(s)`} tone="teal" />
+        <Stat label="Visites" onClick={voir('visites')} value={s.visites} hint={`${s.clients} client(s) attribué(s)`} />
+        <Stat label="Clients acheteurs" onClick={voir('clients')} value={s.acheteurs} />
+        <Stat label="À valider" onClick={voir('commissions')} value={ariary(s.a_valider)} hint={`${s.nb_a_valider} commission(s)`} />
+        <Stat label="À payer" onClick={voir('commissions')} value={ariary(s.a_payer)} hint={s.bloque ? `${ariary(s.bloque)} bloqués` : null} />
+        <Stat label="Déjà payé" onClick={voir('paiements')} value={ariary(s.paye)} hint={`${s.nb_paiements} paiement(s)`} />
       </div>
       <div className="grid-2">
         <Card title="Identité">
           <div className="identite">
-            {c.photo ? <img src={`/api/conducteurs/${c.id}/photo`} alt="" className="photo" /> : <div className="photo vide"><Icon name="person" size={40} /></div>}
+            {c.photo ? <img src={`/api/conducteurs/${c.id}/photo?v=${encodeURIComponent(c.updated_at || '')}`} alt="" className="photo" /> : <div className="photo vide"><Icon name="person" size={40} /></div>}
             <DL items={[
-              ['Téléphone', tel(c.telephone)], ['N° CIN', c.cin], ['Immatriculation', c.immatriculation], ['Paiement', `${ref.MODES_PAIEMENT_CONDUCTEUR[c.mode_paiement]}${c.operateur_mobile ? ` — ${ref.OPERATEURS[c.operateur_mobile]} ${tel(c.numero_mobile_money)}` : ''}`],
-              ['Charte signée', c.charte_signee_le ? dateFr(c.charte_signee_le) : 'non'], ['Inscrit le', `${dateFr(c.created_at)}${c.createur ? ` par ${c.createur}` : ''}`],
+              form.ligne('telephone', 'Téléphone', tel(c.telephone)), form.ligne('cin', 'N° CIN', c.cin), form.ligne('immatriculation', 'Immatriculation', c.immatriculation), ...form.lignes(c.perso), ['Paiement', `${ref.MODES_PAIEMENT_CONDUCTEUR[c.mode_paiement]}${c.operateur_mobile ? ` — ${ref.OPERATEURS[c.operateur_mobile]} ${tel(c.numero_mobile_money)}` : ''}`],
+              ['Charte signée', c.charte_signee_le ? dateFr(c.charte_signee_le) : 'non'], ['Espace conducteur', !acces.actif ? 'Accès non ouvert' : acces.derniere_connexion_le ? `Dernière connexion le ${dateFr(acces.derniere_connexion_le)}` : 'Accès ouvert, jamais connecté'],
+              ['Inscrit le', `${dateFr(c.created_at)}${c.createur ? ` par ${c.createur}` : ''}`],
             ]} />
           </div>
         </Card>
@@ -159,10 +208,13 @@ function FicheConducteur({ id }) {
           <div className="actions-liste">
             {can('conducteurs.modifier') && <Button variant="ghost" icon="swap_horiz" onClick={() => setModale('statut')}>Changer le statut (actif, suspendu, radié)</Button>}
             {can('conducteurs.modifier') && <Button variant="ghost" icon="draw" onClick={() => setModale('charte')}>{c.charte_signee_le ? 'Signer à nouveau la charte' : 'Faire signer la charte'}</Button>}
+            {can('conducteurs.modifier') && (c.statut !== 'radie' || acces.actif) && <Button variant="ghost" icon="lock_open" onClick={() => setModale('acces')}>{acces.actif ? 'Modifier son login' : 'Créer son login'}</Button>}
             {can('alertes.traiter') && <Button variant="ghost" icon={c.commissions_bloquees ? 'lock_open' : 'lock'} busy={busy === 'bloc'} onClick={() => run('bloc', () => post(`conducteurs/${c.id}/blocage`), r => (r.bloquees ? 'Commissions bloquées.' : 'Commissions débloquées.'), reload)}>{c.commissions_bloquees ? 'Débloquer les commissions' : 'Bloquer les commissions'}</Button>}
           </div>
         </Card>
       </div>
+      <CarteCin c={c} reload={reload} />
+      <div id="onglets" />
       <Tabs value={onglet} onChange={o => { setOnglet(o); setPage(1) }} tabs={[
         { id: 'visites', label: 'Visites', icon: 'assignment' }, { id: 'clients', label: 'Clients', icon: 'groups' }, { id: 'ventes', label: 'Ventes', icon: 'receipt_long' },
         { id: 'commissions', label: 'Commissions', icon: 'payments' }, { id: 'paiements', label: 'Paiements', icon: 'account_balance_wallet' },
@@ -172,7 +224,8 @@ function FicheConducteur({ id }) {
 
       {modale === 'statut' && <ModaleStatut c={c} onClose={() => setModale(null)} onDone={() => { toast('Statut mis à jour.'); reload() }} />}
       {modale === 'charte' && <ModaleCharte c={c} onClose={() => setModale(null)} onDone={() => { toast('Charte signée.'); reload() }} />}
-      {modale === 'payer' && <ModalePaiement c={c} apercu={apercu} peutValider={data.peutValiderEnPayant} onClose={() => setModale(null)} onDone={reload} />}
+      {modale === 'acces' && <ModaleAcces c={c} acces={acces} onClose={() => setModale(null)} onDone={reload} />}
+      {modale === 'payer' && <ModalePaiement c={c} modifieLe={acces.paiement_modifie_le} apercu={apercu} peutValider={data.peutValiderEnPayant} onClose={() => setModale(null)} onDone={reload} />}
     </>
   )
 }
@@ -216,7 +269,44 @@ function ModaleCharte({ c, onClose, onDone }) {
   )
 }
 
-function ModalePaiement({ c, apercu, peutValider, onClose, onDone }) {
+export function ModaleAcces({ c, acces, onClose, onDone }) {
+  const { toast } = useApp()
+  const [cree, setCree] = useState(null)
+  const [ident, setIdent] = useState(acces.identifiant || '')
+  const [mdp, setMdp] = useState('')
+  const [busy, run] = useAction()
+  const adresse = `${window.location.origin}/espace-conducteur`
+  const message = cree && `Votre espace Vitafoam : ${adresse}\nIdentifiant : ${cree.identifiant}\nMot de passe provisoire : ${cree.motDePasse}`
+  const copier = () => navigator.clipboard.writeText(message).then(() => toast('Message copié.'), () => toast('Copie impossible : notez les informations affichées.', 'erreur'))
+  if (cree) {
+    return (
+      <Modal title="Login prêt" onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Fermer</Button>{navigator.clipboard && <Button icon="description" onClick={copier}>Copier le message</Button>}</>}>
+        <p>Donnez ces informations à {nomComplet(c.nom, c.prenom)}. Le mot de passe ne sera plus affiché ; le conducteur choisira le sien à la première connexion.</p>
+        <DL items={[['Adresse', adresse], ['Identifiant', <b key="c">{cree.identifiant}</b>], ['Mot de passe provisoire', <b key="m" className="mdp-provisoire">{cree.motDePasse}</b>]]} />
+      </Modal>
+    )
+  }
+  const fini = r => { setCree(r); onDone() }
+  const identiqueA = (acces.identifiant || c.code) === (ident.trim().toUpperCase() || c.code)
+  return (
+    <Modal title={`Login de ${c.code}`} onClose={onClose} footer={acces.actif
+      ? <Button variant="danger" busy={busy === 'f'} onClick={() => run('f', () => del(`conducteurs/${c.id}/acces`), 'Accès fermé.', () => { onDone(); onClose() })}>Fermer l’accès</Button>
+      : <Button icon="lock_open" busy={busy === 'o'} onClick={() => run('o', () => post(`conducteurs/${c.id}/acces`, { identifiant: ident, motDePasse: mdp }), null, fini)}>Créer le login</Button>}>
+      <p>{nomComplet(c.nom, c.prenom)}. Son code <b>{c.code}</b> et son téléphone <b>{tel(c.telephone)}</b> permettent toujours de se connecter.</p>
+      <Field label="Identifiant" hint="Facultatif, au choix : lettres, chiffres, point ou tiret (ex. RAKOTO.JEAN)">
+        <div className="input-group"><Input value={ident} onChange={setIdent} placeholder={c.code} maxLength={40} autoCapitalize="characters" autoComplete="off" />
+          {acces.actif && <Button busy={busy === 'i'} disabled={identiqueA} onClick={() => run('i', () => put(`conducteurs/${c.id}/acces`, { identifiant: ident }), r => `Identifiant enregistré : ${r.identifiant}`, () => { onDone(); onClose() })}>Enregistrer</Button>}</div>
+      </Field>
+      <Field label={acces.actif ? 'Nouveau mot de passe' : 'Mot de passe'} hint={`8 caractères minimum. Laissez vide pour en créer un automatiquement. Le conducteur le changera à ${acces.actif ? 'sa prochaine' : 'sa première'} connexion.`}>
+        <div className="input-group"><Input value={mdp} onChange={setMdp} placeholder="Automatique" maxLength={72} autoComplete="off" />
+          {acces.actif && c.statut !== 'radie' && <Button busy={busy === 'o'} onClick={() => run('o', () => post(`conducteurs/${c.id}/acces`, { motDePasse: mdp }), null, fini)}>Changer</Button>}</div>
+      </Field>
+      {acces.actif && <p className="muted">Changer le mot de passe déconnecte ses appareils. Changer l’identifiant ne le déconnecte pas.</p>}
+    </Modal>
+  )
+}
+
+function ModalePaiement({ c, modifieLe, apercu, peutValider, onClose, onDone }) {
   const { ref, toast } = useApp()
   const [mode, setMode] = useState(c.mode_paiement === 'mobile_money' && c.operateur_mobile ? c.operateur_mobile : 'especes')
   const [reference, setReference] = useState('')
@@ -250,6 +340,7 @@ function ModalePaiement({ c, apercu, peutValider, onClose, onDone }) {
         ['Commissions validées', `${ariary(apercu.commissions)} (${apercu.nb_validees})`], ['Régularisations', ariary(apercu.regularisations)],
         ['Commissions à valider', `${ariary(apercu.a_valider)} (${apercu.nb_a_valider})`], ['Net à payer', <b key="n">{ariary(net)}</b>],
       ]} />
+      {modifieLe && <Info tone="orange" icon="warning">Le conducteur a changé lui-même son mode ou son numéro de paiement le {dateFr(modifieLe)}. Confirmez-le avec lui avant de payer.</Info>}
       {apercu.nb_a_valider > 0 && peutValider && <Check checked={validerAvant} onChange={setValiderAvant} label={`Valider aussi les ${apercu.nb_a_valider} commission(s) à valider avant de payer`} />}
       {net <= 0 && <Info tone="orange">Rien à payer pour l’instant{apercu.nb_a_valider ? ' : des commissions attendent la validation du Responsable' : ''}.</Info>}
       <div className="form-grid">

@@ -23,8 +23,8 @@ export async function etat(agenceIds) {
 }
 
 /** Situation d'un conducteur avant paiement */
-export async function apercu(conducteurId) {
-  const l = await query("SELECT statut, montant FROM commissions WHERE conducteur_id = ? AND paiement_id IS NULL AND statut IN ('a_valider','validee')", [conducteurId])
+export async function apercu(conducteurId, conn) {
+  const l = await query("SELECT statut, montant FROM commissions WHERE conducteur_id = ? AND paiement_id IS NULL AND statut IN ('a_valider','validee')", [conducteurId], conn)
   const av = l.filter(c => c.statut === 'a_valider')
   const va = l.filter(c => c.statut === 'validee')
   const brut = va.filter(c => c.montant > 0).reduce((s, c) => s + c.montant, 0)
@@ -52,6 +52,8 @@ export async function payer(conducteurId, b, user) {
   const signature = mode === 'especes' ? enregistrerImage(b.signature, 'signatures', `paiement-${conducteur.id}`, { formats: ['png'], max: 1024 * 1024 }) : null
 
   return transaction(async conn => {
+    // Verrou partagé avec les demandes de paiement (demandes.js)
+    await query('SELECT id FROM conducteurs WHERE id = ? FOR UPDATE', [conducteur.id], conn)
     if (validerAvant) {
       const av = await query("SELECT id FROM commissions WHERE conducteur_id = ? AND statut = 'a_valider' AND paiement_id IS NULL FOR UPDATE", [conducteur.id], conn)
       for (const c of av) await Commissions.valider(c.id, user, conn)
@@ -69,6 +71,8 @@ export async function payer(conducteurId, b, user) {
         mode, reference_transaction, signature, paye_par, paye_le, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [numero, conducteur.id, conducteur.agence_id, debut, today(), brut, regul, net, mode, reference || null, signature, user.id, now(), now()], conn)
     await execute(`UPDATE commissions SET statut = 'payee', paiement_id = ?, updated_at = ? WHERE id IN (${comms.map(() => '?').join(',')})`, [r.insertId, now(), ...comms.map(c => c.id)], conn)
+    await execute("UPDATE demandes_paiement SET statut = 'payee', paiement_id = ?, traite_par = ?, traite_le = ? WHERE conducteur_id = ? AND statut = 'en_attente'", [r.insertId, user.id, now(), conducteur.id], conn)
+    await execute('UPDATE conducteurs_acces SET paiement_modifie_le = NULL WHERE conducteur_id = ?', [conducteur.id], conn)
     await evenement('paiement', 'paiement', `Paiement ${numero} : ${ariary(net)} versés à ${conducteur.code} (${MODES_PAIEMENT[mode]})`,
       { agence_id: conducteur.agence_id, conducteur_id: conducteur.id, user_id: user.id }, net, conn)
     return { id: r.insertId, numero, net }

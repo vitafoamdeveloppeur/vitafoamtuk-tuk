@@ -10,7 +10,7 @@ export const ICONS = {
   download: 'download', print: 'printer', send: 'send', mail: 'envelope', sync: 'arrow-repeat', sync_problem: 'exclamation-octagon',
   sync_disabled: 'pause-circle', restart_alt: 'arrow-counterclockwise', draw: 'pen', visibility: 'eye', block: 'slash-circle',
   lock: 'lock', lock_open: 'unlock', playlist_add: 'list-check', swap_horiz: 'arrow-left-right', casino: 'dice-5',
-  arrow_back: 'arrow-left', arrow_forward: 'arrow-right', chevron_left: 'chevron-left', chevron_right: 'chevron-right',
+  arrow_upward: 'arrow-up', arrow_downward: 'arrow-down', arrow_back: 'arrow-left', arrow_forward: 'arrow-right', chevron_left: 'chevron-left', chevron_right: 'chevron-right',
   // métier
   shopping_cart: 'cart-check', directions_walk: 'person-walking', point_of_sale: 'receipt', account_balance_wallet: 'wallet2',
   receipt_long: 'receipt-cutoff', receipt: 'receipt', paid: 'cash-coin', hourglass_top: 'hourglass-split', schedule: 'clock',
@@ -19,6 +19,7 @@ export const ICONS = {
   check_circle: 'check-circle-fill', task_alt: 'check2-circle', cancel: 'x-circle-fill', error: 'exclamation-circle-fill',
   info: 'info-circle', verified: 'patch-check', inbox: 'inbox', search_off: 'search', explore_off: 'signpost-split', circle: 'circle',
   notifications: 'bell', visibility_off: 'eye-slash',
+  help: 'question-circle', shop: 'shop', sliders: 'sliders', filter: 'funnel',
   // thème
   light_mode: 'sun', dark_mode: 'moon-stars', contrast: 'circle-half',
 }

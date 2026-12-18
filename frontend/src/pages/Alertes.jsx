@@ -13,7 +13,7 @@ export default function Alertes() {
   const { data, error, loading, reload } = useApi(`alertes${qs({ ...f, statut: f.statut === 'toutes' ? '' : f.statut })}`)
   return (
     <>
-      <PageHead title="Alertes" subtitle="Contrôles anti-abus : visites excessives, taux de transformation faible, doublons, Odoo" />
+      <PageHead title="Alertes" subtitle="Situations inhabituelles à vérifier" />
       <Toolbar>
         <Select value={f.statut} onChange={v => set('statut', v)} options={{ ouverte: 'Ouvertes', traitee: 'Traitées', toutes: 'Toutes' }} />
         <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_ALERTE} placeholder="Tous les types" />

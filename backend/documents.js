@@ -19,7 +19,7 @@ th,td{border:1px solid #dde2ec;padding:6px 8px;text-align:left;vertical-align:to
 .grille{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px}.lbl{color:#687188;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .sig{border:1px solid #dde2ec;height:90px;display:flex;align-items:center;justify-content:center}.sig img{max-height:86px;max-width:100%}
 .barre{position:sticky;top:0;background:#0c1445;color:#fff;padding:10px;text-align:center}.barre button{font-size:14px;padding:6px 18px;border:0;border-radius:6px;background:#f5a500;color:#0c1445;font-weight:700;cursor:pointer}
-.carte{width:85.6mm;height:54mm;border-radius:4mm;background:linear-gradient(135deg,#0c1445,#1d3fce);color:#fff;padding:4mm 5mm;display:flex;gap:4mm;position:relative;overflow:hidden;margin:20px auto}
+.carte{width:85.6mm;height:54mm;border-radius:3mm;background:#0a2747;color:#fff;padding:4mm 5mm;display:flex;gap:4mm;position:relative;overflow:hidden;margin:20px auto}
 .carte .photo{width:22mm;height:28mm;border-radius:2mm;background:#fff3;object-fit:cover}.carte .code{font-size:17px;font-weight:800;letter-spacing:.06em;color:#ffc235}
 .carte .nom{font-size:13px;font-weight:700;margin:2mm 0}.carte small{opacity:.8;font-size:9px;display:block}.carte .pied{position:absolute;bottom:3mm;left:5mm;right:5mm;font-size:8px;opacity:.85;display:flex;justify-content:space-between}
 .case{display:inline-block;width:12px;height:12px;border:1px solid #1c2032;margin-right:6px;vertical-align:middle}.ligne{border-bottom:1px dotted #8e97ad;height:26px}

@@ -13,8 +13,10 @@ import { fileURLToPath } from 'url'
 
 import { ApiError } from './util.js'
 import api from './api.js'
+import espaceConducteur from './espace-conducteur.js'
 import { migrate } from './migrate.js'
 import { seedAdmin } from './auth.js'
+import { appliquerListes } from './perso.js'
 import { demarrerTaches } from './scheduler.js'
 
 dotenv.config()
@@ -57,6 +59,7 @@ app.use('/api/', (req, res, next) => {
   next()
 })
 app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }))
+app.use('/api/espace-conducteur', espaceConducteur)
 app.use('/api', api)
 app.use('/api/', (req, res, next) => next(new ApiError(404, 'Service introuvable.')))
 
@@ -97,6 +100,7 @@ async function main() {
   }
   try { await migrate() } catch (e) { console.error('[migration]', e.message) }
   try { await seedAdmin() } catch (e) { console.error('[seed]', e.message) }
+  try { await appliquerListes() } catch (e) { console.error('[personnalisation]', e.message) }
   demarrerTaches()
   const host = process.env.HOST || '127.0.0.1'
   app.listen(PORT, host, () => console.log(`Suivi Tuk-tuk ${APP_VERSION} — http://${host}:${PORT}`))

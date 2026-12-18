@@ -64,6 +64,7 @@ async function tick() {
   // Ménage : sessions expirées et journal d'audit de plus de 400 jours
   if (hm >= '03:00') await unefois(`menage:${jour}`, async () => {
     await execute('DELETE FROM sessions WHERE expires_at < UNIX_TIMESTAMP()')
+    await execute('DELETE FROM conducteurs_sessions WHERE expires_at < UNIX_TIMESTAMP()')
     await execute('DELETE FROM audit_log WHERE at < ?', [`${Number(jour.slice(0, 4)) - 1}${jour.slice(4)} 00:00:00`])
     return 'ok'
   })

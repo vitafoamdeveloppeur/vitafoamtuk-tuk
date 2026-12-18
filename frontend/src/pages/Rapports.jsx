@@ -3,11 +3,10 @@ import { post, qs, exportUrl, docUrl } from '../lib/api.js'
 import { ariary, dateFr, nombre, nomComplet, periodes, isoDate } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
-  useApp, useCan, useApi, useFilters, PageHead, PageTabs, Card, DataTable, Pagination, Toolbar, Select, AgenceSelect, PeriodePicker,
+  useApp, useCan, useApi, useFilters, useDetail, PageHead, Card, DataTable, Pagination, Toolbar, Select, AgenceSelect, PeriodePicker,
   Badge, Button, ErrorBox, Loading, Modal, Field, Textarea, Input, Stat, BarChart, Icon, Info,
 } from '../components/ui.jsx'
 
-const ONGLETS = [{ to: '/rapports', label: 'Rapports', droit: 'rapports.lire' }, { to: '/comptes-rendus', label: 'Comptes-rendus', droit: 'comptes_rendus.lire' }]
 
 export default function Rapports({ path, params }) {
   if (params.id) return <DetailCR id={params.id} />
@@ -21,6 +20,7 @@ function Rapport() {
   const [f, set] = useFilters({ du: P.mois.du, au: P.mois.au })
   const { data, error, loading, reload } = useApi(`rapports${qs(f)}`)
   const i = data?.indicateurs
+  const detail = useDetail(f)
   return (
     <>
       <PageHead title="Rapports" subtitle="Performance du programme par agence, par type de véhicule et par conducteur">
@@ -29,7 +29,6 @@ function Rapport() {
           <a className="btn btn-ghost" href={exportUrl('rapports', { ...f, vue: 'conducteurs' })}><Icon name="download" size={18} /> Conducteurs (CSV)</a>
         </>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/rapports" />
       <Toolbar>
         <Select value="" onChange={k => k && set({ du: P[k].du, au: P[k].au })} options={Object.fromEntries(Object.entries(P).map(([k, v]) => [k, v.label]))} placeholder="Période rapide…" />
         <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
@@ -40,11 +39,11 @@ function Rapport() {
       {loading && !data ? <Loading /> : data && (
         <>
           <div className="stats">
-            <Stat icon="directions_walk" label="Clients orientés" value={nombre(i.clients_orientes)} hint={`${i.visites} visite(s)`} />
-            <Stat icon="shopping_cart" label="Clients acheteurs" value={nombre(i.clients_acheteurs)} hint={`Taux ${i.taux_transformation} %`} tone="green" />
-            <Stat icon="point_of_sale" label="CA encaissé" value={ariary(i.ca)} tone="violet" />
-            <Stat icon="payments" label="Coût des commissions" value={ariary(i.cout_commissions)} hint={`${i.ratio_cout_ca} % du CA`} tone="amber" />
-            <Stat icon="paid" label="Payé" value={ariary(i.commissions_payees)} hint={`Reste dû ${ariary(i.commissions_dues)}`} tone="teal" />
+            <Stat label="Clients orientés" onClick={detail('orientes')} value={nombre(i.clients_orientes)} hint={`${i.visites} visite(s)`} />
+            <Stat label="Clients acheteurs" onClick={detail('acheteurs')} value={nombre(i.clients_acheteurs)} hint={`Taux ${i.taux_transformation} %`} />
+            <Stat label="CA encaissé" onClick={detail('ca')} value={ariary(i.ca)} />
+            <Stat label="Coût des commissions" onClick={detail('commissions')} value={ariary(i.cout_commissions)} hint={`${i.ratio_cout_ca} % du CA`} />
+            <Stat label="Payé" onClick={detail('payes')} value={ariary(i.commissions_payees)} hint={`Reste dû ${ariary(i.commissions_dues)}`} />
           </div>
           <Card title="12 dernières semaines">
             <BarChart labels={data.series.libelles} series={[{ label: 'Visites', values: data.series.visites }, { label: 'Acheteurs', values: data.series.acheteurs }]} />
@@ -91,10 +90,9 @@ function ListeCR() {
   }
   return (
     <>
-      <PageHead title="Comptes-rendus hebdomadaires" subtitle="Générés chaque lundi matin, relus et validés par le Responsable, puis envoyés à la Direction">
+      <PageHead title="Comptes-rendus" subtitle="Un bilan par semaine et par agence, relu par le Responsable puis envoyé à la Direction">
         {can('comptes_rendus.valider') && <Button icon="add" onClick={() => setGen({ agence_id: agences[0]?.id || '', date: isoDate(new Date()) })}>Générer</Button>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/comptes-rendus" />
       <Toolbar>
         <Select value={f.statut} onChange={v => set('statut', v)} options={{ brouillon: 'À relire', valide: 'Validés', envoye: 'Envoyés' }} placeholder="Tous" />
         <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />

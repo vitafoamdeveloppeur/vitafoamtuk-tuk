@@ -3,15 +3,17 @@ import { post, qs, exportUrl } from '../lib/api.js'
 import { ariary, dateFr, tel, nomComplet } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
-  useApp, useCan, useApi, useFilters, useAction, PageHead, Card, DataTable, Pagination, Toolbar, SearchBox, Select, AgenceSelect, PeriodePicker,
+  useApp, useCan, useApi, useFilters, useAction, PageHead, Card, DataTable, Pagination, Toolbar, PlusFiltres, SearchBox, Select, AgenceSelect, PeriodePicker,
   Badge, Button, ErrorBox, Loading, PromptModal, DL, Timeline, Link, Icon, Info, Check,
 } from '../components/ui.jsx'
+import { useFormulaire } from '../components/perso.jsx'
 
 export default function Fiches({ params }) {
   return params.id ? <DetailFiche id={params.id} /> : <ListeFiches />
 }
 
 function ListeFiches() {
+  const form = useFormulaire('fiches')
   const { ref } = useApp()
   const can = useCan()
   const [f, set] = useFilters({ statut: '' })
@@ -24,15 +26,16 @@ function ListeFiches() {
     <>
       <PageHead title="Fiches de suivi" subtitle="Visites des clients amenés par les conducteurs">
         {can('fiches.exporter') && <a className="btn btn-ghost" href={exportUrl('fiches', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
-        {can('fiches.creer') && <Button icon="person_add" onClick={() => navigate('/fiches/nouvelle')}>Nouveau client</Button>}
       </PageHead>
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="N° de fiche, client, téléphone, code conducteur" />
         <Select value={f.statut} onChange={v => set('statut', v)} options={ref.STATUTS_FICHE} placeholder="Tous les statuts" />
-        <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_VEHICULE} placeholder="Tuk-tuk et cyclo" />
-        <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
-        <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
-        <Check checked={f.doublon === '1'} onChange={v => set('doublon', v ? '1' : '')} label="Doublons" />
+        <PlusFiltres valeurs={{ type: f.type, agence: f.agence, du: f.du, au: f.au, doublon: f.doublon }} onEffacer={set}>
+          <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_VEHICULE} placeholder="Tuk-tuk et cyclo" />
+          <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
+          <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
+          <Check checked={f.doublon === '1'} onChange={v => set('doublon', v ? '1' : '')} label="Doublons" />
+        </PlusFiltres>
       </Toolbar>
       {can('fiches.valider') && sel.length > 0 && (
         <div className="selection-bar"><span>{sel.length} fiche(s) sélectionnée(s)</span><Button icon="done_all" busy={busy === 'groupe'} onClick={validerSel}>Valider les visites</Button><Button variant="ghost" onClick={() => setSel([])}>Annuler</Button></div>
@@ -47,12 +50,12 @@ function ListeFiches() {
               { label: 'Date', render: r => dateFr(r.date_visite) },
               { label: 'Client', render: r => <>{nomComplet(r.client_nom, r.client_prenom)}<div className="muted small">{tel(r.client_telephone)}</div></> },
               { label: 'Conducteur', render: r => r.conducteur_code },
-              { label: 'Agence', key: 'agence' },
+              { label: 'Agence', key: 'agence' }, ...form.colonnes,
               { label: 'Statut', render: r => <><Badge statut={r.statut} refName="STATUTS_FICHE" />{r.est_doublon ? <Badge statut="rejetee">Doublon</Badge> : null}</> },
               can('fiches.valider') && { label: '', render: r => r.statut === 'enregistree' && (
                 <div className="row-actions">
-                  <Button variant="ghost" icon="check" busy={busy === r.id} title="Valider la visite" onClick={() => run(r.id, () => post(`fiches/${r.id}/valider`), 'Visite validée.', reload)} />
-                  <Button variant="ghost" icon="block" title="Rejeter" onClick={() => setRejet(r)} />
+                  <Button icon="check" busy={busy === r.id} onClick={() => run(r.id, () => post(`fiches/${r.id}/valider`), 'Visite validée.', reload)}>Valider</Button>
+                  <Button variant="ghost" onClick={() => setRejet(r)}>Rejeter</Button>
                 </div>
               ) },
             ].filter(Boolean)} />
@@ -70,6 +73,8 @@ export function Controles({ controles }) {
 }
 
 function DetailFiche({ id }) {
+  const form = useFormulaire('fiches')
+  const formClient = useFormulaire('clients')
   const { ref, odooUrl } = useApp()
   const can = useCan()
   const [busy, run] = useAction()
@@ -92,24 +97,24 @@ function DetailFiche({ id }) {
       <div className="grid-2">
         <Card title="Visite">
           <DL items={[
-            ['Date de visite', dateFr(fi.date_visite)], ['Agence', fi.agence], ['Motif', ref.MOTIFS_VISITE[fi.motif]],
-            ['Produits d’intérêt', fi.produits_interet.map(p => ref.NIVEAUX_PRODUIT[p]).join(', ') || '—'],
-            ['Date limite d’achat', dateFr(fi.date_limite)], ['Saisie par', fi.saisi_par_nom], ['Conseiller', fi.conseiller_nom],
+            ['Date de visite', dateFr(fi.date_visite)], ['Agence', fi.agence], form.ligne('motif', 'Motif', ref.MOTIFS_VISITE[fi.motif]),
+            form.ligne('produits_interet', 'Produits d’intérêt', fi.produits_interet.map(p => ref.NIVEAUX_PRODUIT[p]).join(', ') || '—'), ...form.lignes(fi.perso),
+            ['Date limite d’achat', dateFr(fi.date_limite)], ['Saisie par', fi.saisi_par_nom], form.ligne('conseiller_id', 'Conseiller', fi.conseiller_nom),
             ['Validée par', fi.valide_par_nom ? `${fi.valide_par_nom} le ${dateFr(fi.valide_le)}` : '—'],
-            fi.saisie_papier ? ['Fiche papier', fi.numero_fiche_papier] : null, ['Remarque', fi.remarque],
+            fi.saisie_papier ? ['Fiche papier', fi.numero_fiche_papier] : null, form.ligne('remarque', 'Remarque', fi.remarque),
           ]} />
         </Card>
         <Card title="Client et conducteur">
           <DL items={[
-            ['Client', <Link key="c" to={`/clients/${fi.client_id}`}>{nomComplet(fi.client_nom, fi.client_prenom)}</Link>], ['Téléphone', tel(fi.client_telephone)], ['Quartier', fi.client_quartier],
+            ['Client', <Link key="c" to={`/clients/${fi.client_id}`}>{nomComplet(fi.client_nom, fi.client_prenom)}</Link>], ['Téléphone', tel(fi.client_telephone)], formClient.ligne('quartier', 'Quartier', fi.client_quartier),
             ['Conducteur', <Link key="d" to={`/conducteurs/${fi.conducteur_id}`}>{fi.conducteur_code} — {nomComplet(fi.conducteur_nom, fi.conducteur_prenom)}</Link>],
             ['Type', ref.TYPES_VEHICULE[fi.conducteur_type]], ['Attribution du client', fi.attribution_fin ? `jusqu'au ${dateFr(fi.attribution_fin, false)}` : 'aucune'],
           ]} />
         </Card>
       </div>
-      <Card title="Ventes Odoo rattachées" pad={false}>
+      <Card title="Ventes rattachées" pad={false}>
         <DataTable rows={ventes} empty="Aucun devis, commande ou facture pour l’instant." columns={[
-          { label: 'Document', render: v => <>{odooUrl ? <a href={`${odooUrl}/web#id=${v.odoo_id}&model=${v.odoo_modele}&view_type=form`} target="_blank" rel="noreferrer">{v.reference}</a> : v.reference}<div className="muted small">{ref.TYPES_VENTE[v.type]}</div></> },
+          { label: 'Document', render: v => v.manuelle ? <>{v.reference}<div className="muted small">Achat hors Odoo</div></> : <>{odooUrl ? <a href={`${odooUrl}/web#id=${v.odoo_id}&model=${v.odoo_modele}&view_type=form`} target="_blank" rel="noreferrer">{v.reference}</a> : v.reference}<div className="muted small">{ref.TYPES_VENTE[v.type]}</div></> },
           { label: 'Date', render: v => dateFr(v.date_document, false) }, { label: 'État', render: v => <Badge statut={v.encaissee ? 'paid' : v.etat}>{v.etat_libelle}</Badge> },
           { label: 'Niveau', render: v => ref.NIVEAUX[v.niveau] || '—' }, { label: 'Montant', num: true, render: v => ariary(v.montant_total) },
         ]} />

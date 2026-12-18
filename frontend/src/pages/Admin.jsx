@@ -3,20 +3,19 @@ import { api, post, put, del } from '../lib/api.js'
 import { ariary, dateFr, tel, nomComplet } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
-  useApp, useCan, useApi, useAction, PageHead, PageTabs, Card, DataTable, Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, Select, Check,
-  DL, Stat, Icon, Info, Tabs,
+  useApp, useCan, useApi, useAction, PageHead, Card, DataTable, Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, Select, Check,
+  DL, Stat, Icon, Info, Tabs, useDetail,
 } from '../components/ui.jsx'
+import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
+import Personnalisation from './Personnalisation.jsx'
 
-const ONGLETS = [
-  { to: '/agences', label: 'Agences', droit: 'agences.lire' }, { to: '/utilisateurs', label: 'Utilisateurs', droit: 'utilisateurs.lire' },
-  { to: '/roles', label: 'Rôles et droits', droit: 'roles.lire' }, { to: '/parametres', label: 'Paramètres', droit: 'parametres.lire' },
-]
 
 export default function Admin({ path, params }) {
   if (params.id) return <FicheAgence id={params.id} />
   if (path === '/utilisateurs') return <Utilisateurs />
   if (path === '/roles') return <Roles />
   if (path === '/parametres') return <Parametres />
+  if (path === '/personnalisation') return <Personnalisation />
   return <Agences />
 }
 
@@ -27,10 +26,9 @@ function Agences() {
   const { data, error, loading, reload } = useApi('agences')
   return (
     <>
-      <PageHead title="Configuration" subtitle="Agences, utilisateurs, droits et paramètres">
+      <PageHead title="Agences" subtitle="Coordonnées, responsable et validateur des ventes">
         {can('agences.creer') && <Button icon="add" onClick={() => setEdit({ statut: 'active' })}>Nouvelle agence</Button>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/agences" />
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
         {loading && !data ? <Loading /> : <DataTable rows={data} empty="Aucune agence : créez la première pour inscrire des conducteurs." onRow={a => navigate(`/agences/${a.id}`)} columns={[
@@ -66,15 +64,19 @@ function FormAgence({ agence, onClose, onDone }) {
     <Modal title={agence.id ? `Modifier ${agence.nom}` : 'Nouvelle agence'} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Annuler</Button><Button busy={busy} onClick={go}>Enregistrer</Button></>}>
       <ErrorBox error={err} />
       <div className="form-grid">
-        <Field label="Nom" required><Input value={v.nom} onChange={x => set('nom', x)} /></Field>
-        <Field label="Code (3 lettres)" required hint="Utilisé dans les codes partenaires TT-XXX-0001"><Input value={v.code} onChange={x => set('code', x.toUpperCase())} maxLength={3} /></Field>
-        <Field label="Ville"><Input value={v.ville} onChange={x => set('ville', x)} /></Field>
-        <Field label="Téléphone"><Input value={v.telephone} onChange={x => set('telephone', x)} /></Field>
-        <Field label="Adresse" className="span-2"><Input value={v.adresse} onChange={x => set('adresse', x)} /></Field>
-        <Field label="Horaires"><Input value={v.horaires} onChange={x => set('horaires', x)} placeholder="Lun-Sam 8h-18h" /></Field>
-        <Field label="Responsable"><Select value={v.responsable_id ?? ''} onChange={x => set('responsable_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="—" /></Field>
-        <Field label="Nom dans Odoo" hint="Équipe ou entrepôt, facultatif"><Input value={v.odoo_nom} onChange={x => set('odoo_nom', x)} /></Field>
-        <Field label="Statut"><Select value={v.statut} onChange={x => set('statut', x)} options={{ active: 'Active', fermee: 'Fermée' }} /></Field>
+        <Field champ="agences.nom" label="Nom" required><Input value={v.nom} onChange={x => set('nom', x)} /></Field>
+        <Field champ="agences.code" label="Code (3 lettres)" required hint="Utilisé dans les codes partenaires TT-XXX-0001"><Input value={v.code} onChange={x => set('code', x.toUpperCase())} maxLength={3} /></Field>
+        <Field champ="agences.ville" label="Ville"><Input value={v.ville} onChange={x => set('ville', x)} /></Field>
+        <Field champ="agences.telephone" label="Téléphone"><Input value={v.telephone} onChange={x => set('telephone', x)} /></Field>
+        <Field champ="agences.adresse" label="Adresse" className="span-2"><Input value={v.adresse} onChange={x => set('adresse', x)} /></Field>
+        <Field champ="agences.horaires" label="Horaires"><Input value={v.horaires} onChange={x => set('horaires', x)} placeholder="Lun-Sam 8h-18h" /></Field>
+        <Field champ="agences.responsable_id" label="Responsable"><Select value={v.responsable_id ?? ''} onChange={x => set('responsable_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="—" /></Field>
+        <Field champ="agences.validateur_vente_id" label="Validateur des ventes hors Odoo" hint="Cette personne valide les achats déclarés sans document Odoo. Un super administrateur peut aussi les valider.">
+          <Select value={v.validateur_vente_id ?? ''} onChange={x => set('validateur_vente_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="— aucun —" />
+        </Field>
+        <Field champ="agences.odoo_nom" label="Nom dans Odoo" hint="Équipe ou entrepôt, facultatif"><Input value={v.odoo_nom} onChange={x => set('odoo_nom', x)} /></Field>
+        <Field champ="agences.statut" label="Statut"><Select value={v.statut} onChange={x => set('statut', x)} options={{ active: 'Active', fermee: 'Fermée' }} /></Field>
+        <ChampsAjoutes entite="agences" value={v.perso} onChange={x => set('perso', x)} />
       </div>
     </Modal>
   )
@@ -83,6 +85,8 @@ function FormAgence({ agence, onClose, onDone }) {
 function FicheAgence({ id }) {
   const can = useCan()
   const [edit, setEdit] = useState(false)
+  const form = useFormulaire('agences')
+  const detail = useDetail({ agence: id })
   const { data, error, loading, reload } = useApi(`agences/${id}`)
   if (loading && !data) return <Loading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
@@ -94,13 +98,13 @@ function FicheAgence({ id }) {
         {can('agences.modifier') && <Button variant="ghost" icon="edit" onClick={() => setEdit(true)}>Modifier</Button>}
       </PageHead>
       <div className="stats">
-        <Stat icon="electric_rickshaw" label="Conducteurs actifs" value={i.conducteurs_actifs} hint={`${i.tuktuk_actifs} tuk-tuk · ${i.cyclo_actifs} cyclo`} />
-        <Stat icon="directions_walk" label="Clients orientés (mois)" value={i.clients_orientes} tone="teal" />
-        <Stat icon="shopping_cart" label="Acheteurs (mois)" value={i.clients_acheteurs} hint={`Taux ${i.taux_transformation} %`} tone="green" />
-        <Stat icon="point_of_sale" label="CA encaissé (mois)" value={ariary(i.ca)} tone="violet" />
+        <Stat label="Conducteurs actifs" onClick={detail('conducteurs')} value={i.conducteurs_actifs} hint={`${i.tuktuk_actifs} tuk-tuk · ${i.cyclo_actifs} cyclo`} />
+        <Stat label="Clients orientés (mois)" onClick={detail('orientes')} value={i.clients_orientes} />
+        <Stat label="Acheteurs (mois)" onClick={detail('acheteurs')} value={i.clients_acheteurs} hint={`Taux ${i.taux_transformation} %`} />
+        <Stat label="CA encaissé (mois)" onClick={detail('ca')} value={ariary(i.ca)} />
       </div>
       <div className="grid-2">
-        <Card title="Informations"><DL items={[['Adresse', a.adresse], ['Téléphone', tel(a.telephone)], ['Horaires', a.horaires], ['Responsable', a.responsable], ['Nom Odoo', a.odoo_nom], ['Créée le', dateFr(a.created_at)]]} /></Card>
+        <Card title="Informations"><DL items={[form.ligne('adresse', 'Adresse', a.adresse), form.ligne('telephone', 'Téléphone', tel(a.telephone)), form.ligne('horaires', 'Horaires', a.horaires), form.ligne('responsable_id', 'Responsable', a.responsable), form.ligne('validateur_vente_id', 'Validateur des ventes hors Odoo', a.validateur_vente || 'Non paramétré'), form.ligne('odoo_nom', 'Nom Odoo', a.odoo_nom), ...form.lignes(a.perso), ['Créée le', dateFr(a.created_at)]]} /></Card>
         <Card title="Utilisateurs rattachés" pad={false}><DataTable rows={utilisateurs} empty="Aucun utilisateur rattaché." columns={[{ label: 'Nom', key: 'nom' }, { label: 'E-mail', key: 'email' }, { label: 'Rôle', key: 'role' }]} /></Card>
       </div>
       <Card title="Meilleurs conducteurs du mois" pad={false}>
@@ -122,10 +126,9 @@ function Utilisateurs() {
   const libRole = Object.fromEntries(roles.map(r => [r.cle, r.libelle]))
   return (
     <>
-      <PageHead title="Configuration" subtitle="Comptes des utilisateurs">
+      <PageHead title="Utilisateurs" subtitle="Personnes qui se connectent à l’application">
         {can('utilisateurs.creer') && <Button icon="person_add" onClick={() => setEdit({ role: 'commercial', portee: 'agences', actif: true, agences: [] })}>Nouvel utilisateur</Button>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/utilisateurs" />
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
         {loading && !data ? <Loading /> : <DataTable rows={data} onRow={can('utilisateurs.modifier') ? u => setEdit(u) : null} columns={[
@@ -168,7 +171,7 @@ function FormUtilisateur({ u, onClose, onDone }) {
           <div className="input-group"><Input value={v.motDePasse} onChange={x => set('motDePasse', x)} /><Button variant="ghost" icon="casino" title="Générer" onClick={genere} /></div>
         </Field>
         <Field label="Portée des données"><Select value={v.portee} onChange={x => set('portee', x)} options={{ agences: 'Ses agences', toutes: 'Toutes les agences' }} /></Field>
-        {!toutes && <Field label="Agences" className="span-2"><div className="chips">{agences.map(a => <button type="button" key={a.id} className={`chip${v.agences.includes(a.id) ? ' on' : ''}`} onClick={() => set('agences', v.agences.includes(a.id) ? v.agences.filter(x => x !== a.id) : [...v.agences, a.id])}>{a.nom}</button>)}</div></Field>}
+        {!toutes && <Field groupe label="Agences" className="span-2"><div className="chips">{agences.map(a => <button type="button" key={a.id} className={`chip${v.agences.includes(a.id) ? ' on' : ''}`} onClick={() => set('agences', v.agences.includes(a.id) ? v.agences.filter(x => x !== a.id) : [...v.agences, a.id])}>{a.nom}</button>)}</div></Field>}
         <div className="span-2"><Check checked={v.actif} onChange={x => set('actif', x)} label="Compte actif" /></div>
       </div>
     </Modal>
@@ -192,10 +195,9 @@ function Roles() {
   const creer = async () => { try { await post('roles', { ...nouveau, droits: [] }); toast('Rôle créé.'); setNouveau(null); reloadRef(); reload() } catch (e) { toast(e.message, 'erreur') } }
   return (
     <>
-      <PageHead title="Configuration" subtitle="Droits par page et par action pour chaque rôle">
+      <PageHead title="Rôles et droits" subtitle="Ce que chaque rôle peut voir et faire">
         {can('roles.modifier') && <Button variant="ghost" icon="add" onClick={() => setNouveau({ cle: '', libelle: '' })}>Nouveau rôle</Button>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/roles" />
       <Tabs value={sel} onChange={c => { setSel(c); setDroits(data.roles.find(r => r.cle === c).droits) }} tabs={data.roles.map(r => ({ id: r.cle, label: r.libelle }))} />
       {sel === 'super-admin' && <Info>Le super administrateur a toujours tous les droits.</Info>}
       <Card pad={false}>
@@ -231,7 +233,7 @@ function Parametres() {
   const { ref, toast, reloadRef } = useApp()
   const can = useCan()
   const modif = can('parametres.modifier')
-  const [onglet, setOnglet] = useState('regles')
+  const [onglet, setOnglet] = useState(() => new URLSearchParams(window.location.search).get('onglet') || 'regles')
   const [busy, run] = useAction()
   const { data, error, loading, reload } = useApi('parametres')
   const [vals, setVals] = useState({})
@@ -258,8 +260,7 @@ function Parametres() {
   }
   return (
     <>
-      <PageHead title="Configuration" subtitle="Paramètres modifiables sans développement" />
-      <PageTabs tabs={ONGLETS} current="/parametres" />
+      <PageHead title="Paramètres et barème" subtitle="Règles de rémunération, alertes, Odoo et e-mails" />
       <Tabs value={onglet} onChange={setOnglet} tabs={[...Object.entries(GROUPES).map(([id, label]) => ({ id, label })), { id: 'bareme', label: 'Barème' }, { id: 'produits', label: 'Produits' }, { id: 'emails', label: 'E-mails' }]} />
       {GROUPES[onglet] && (
         <Card title={GROUPES[onglet]}>
@@ -282,8 +283,8 @@ function Parametres() {
             { label: 'Montant (Ar)', render: b => <Input type="number" value={b.montant} disabled={!modif} onChange={x => setBaremes(bs => bs.map(y => (y.niveau === b.niveau ? { ...y, montant: x } : y)))} /> },
           ]} />
           <div className="card-body">
-            <p className="muted small">Une seule rémunération par client et par attribution : le montant déjà accordé est déduit du complément (ex. {ariary(baremes.find(b => b.niveau === 'visite')?.montant)} puis complément jusqu’au barème de l’achat). Les nouveaux montants s’appliquent aux prochains calculs.</p>
-            {modif && <div className="form-actions"><Button icon="save" busy={busy === 'b'} onClick={() => run('b', () => put('baremes', { baremes: baremes.map(b => ({ ...b, montant: Number(b.montant) })) }), 'Barème enregistré.', reload)}>Enregistrer le barème</Button></div>}
+            <p className="muted small">Une seule rémunération par client et par attribution : le montant déjà accordé est déduit du complément (ex. {ariary(baremes.find(b => b.niveau === 'visite')?.montant)} puis complément jusqu’au barème de l’achat). À l’enregistrement, les commissions pas encore payées sont recalculées selon leur niveau. Celles déjà payées ne changent pas.</p>
+            {modif && <div className="form-actions"><Button icon="save" busy={busy === 'b'} onClick={() => run('b', () => put('baremes', { baremes: baremes.map(b => ({ ...b, montant: Number(b.montant) })) }), r => `Barème enregistré. ${r.nb ? `${r.nb} commission(s) recalculée(s) : ${r.ecart > 0 ? '+' : ''}${ariary(r.ecart)}.` : 'Aucune commission à recalculer.'}`, reload)}>Enregistrer le barème</Button></div>}
           </div>
         </Card>
       )}

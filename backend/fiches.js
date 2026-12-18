@@ -10,7 +10,7 @@ import { evenement, liensFiche } from './journal.js'
 import { numeroFiche } from './numerotation.js'
 import * as Commissions from './commissions.js'
 import * as Alertes from './alertes.js'
-import { estEncaissee, estAnnulee, estFacture } from './ventes-utils.js'
+import { estEncaissee, estAnnulee, estFacture, estNonApprouvee } from './ventes-utils.js'
 
 const nomComplet = x => [x?.nom, x?.prenom].filter(Boolean).join(' ')
 const attributionActive = (client, a = now()) => !!(client.conducteur_id && client.attribution_fin && `${client.attribution_fin} 23:59:59` >= a)
@@ -164,7 +164,7 @@ export async function rejeter(id, user, motif) {
 export async function majStatutDepuisVentes(ficheId) {
   const f = await queryOne('SELECT * FROM fiches_suivi WHERE id = ?', [ficheId])
   if (!f || ['enregistree', 'rejetee'].includes(f.statut)) return
-  const ventes = (await query('SELECT * FROM ventes WHERE fiche_suivi_id = ?', [f.id])).filter(v => !v.date_document || v.date_document <= f.date_limite)
+  const ventes = (await query('SELECT * FROM ventes WHERE fiche_suivi_id = ?', [f.id])).filter(v => !estNonApprouvee(v) && (!v.date_document || v.date_document <= f.date_limite))
   let statut = 'visite_validee'
   if (ventes.length) {
     const actives = ventes.filter(v => !estAnnulee(v))

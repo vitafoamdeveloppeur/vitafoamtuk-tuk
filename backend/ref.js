@@ -35,7 +35,7 @@ export const STATUTS_COMMISSION = {
 export const STATUTS_COMMISSION_ACTIFS = ['a_valider', 'validee', 'payee', 'bloquee']
 export const TYPES_VENTE = { devis: 'Devis', commande: 'Commande', facture: 'Facture', avoir: 'Avoir' }
 export const ETATS_PAIEMENT = {
-  not_paid: 'Non payée', partial: 'Partiellement payée', in_payment: 'En cours de paiement', paid: 'Payée', reversed: 'Extournée', cancel: 'Annulée',
+  not_paid: 'Non payée', partial: 'Partiellement payée', in_payment: 'En cours de paiement', paid: 'Payée', reversed: 'Extournée', cancel: 'Annulée', refuse: 'Refusée',
 }
 export const TYPES_ALERTE = {
   visites_excessives: 'Trop de visites dans la journée', taux_transformation: 'Taux de transformation faible',

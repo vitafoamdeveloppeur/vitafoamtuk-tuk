@@ -3,7 +3,7 @@ import { post } from '../lib/api.js'
 import { Button, ErrorBox, Field, Input, Check, Icon, ThemeToggle } from '../components/ui.jsx'
 
 /** Champ mot de passe avec bouton « afficher / masquer » */
-function MotDePasse(props) {
+export function MotDePasse(props) {
   const [voir, setVoir] = useState(false)
   return (
     <div className="champ-mdp">
@@ -14,7 +14,7 @@ function MotDePasse(props) {
 }
 
 /** Gabarit commun des pages de connexion : photo + formulaire */
-function AuthPage({ titre, description, children, pied, photo = true }) {
+export function AuthPage({ titre, description, children, pied, photo = true }) {
   return (
     <div className={`auth${photo ? '' : ' auth-seul'}`}>
       {photo && (
@@ -23,14 +23,14 @@ function AuthPage({ titre, description, children, pied, photo = true }) {
           <div className="auth-voile" />
           <div className="auth-visuel-txt">
             <img src="/vitafoam-logo.png" alt="Vitafoam" className="auth-visuel-logo" />
-            <div className="auth-legende"><h2>Suivi Tuk-tuk &amp; Cyclo</h2><p>Partenaires conducteurs tuk-tuk et cyclo-pousse : chaque client amené en agence est suivi, de la visite jusqu'à la commission.</p></div>
+            <div className="auth-legende"><h2>Suivi Tuk-tuk &amp; Cyclo</h2></div>
           </div>
         </section>
       )}
       <main className="auth-cote">
         <div className="auth-theme"><ThemeToggle className="icon-btn rond" /></div>
         <div className="auth-form">
-          <div className="auth-marque"><span><Icon name="electric_rickshaw" size={22} /></span><div><b>Suivi Tuk-tuk &amp; Cyclo</b><small>VITAFOAM</small></div></div>
+          {!photo && <b>Suivi Tuk-tuk &amp; Cyclo</b>}
           <h1>{titre}</h1>
           <p className="auth-desc">{description}</p>
           {children}
@@ -55,7 +55,7 @@ export default function Login({ onLogin }) {
     try { onLogin((await post('auth/login', { email, password, remember })).user) } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <AuthPage titre="Connexion" description="Connectez-vous avec votre adresse e-mail et votre mot de passe." pied="Mot de passe oublié : demandez à un administrateur de le réinitialiser.">
+    <AuthPage titre="Connexion" description="Connectez-vous avec votre adresse e-mail et votre mot de passe." pied={<>Mot de passe oublié : demandez à un administrateur de le réinitialiser.<br /><a href="/espace-conducteur">Vous êtes conducteur ? Ouvrir votre espace</a></>}>
       <form className="auth-formulaire" onSubmit={submit}>
         <ErrorBox error={error} />
         <Field label="E-mail"><Input type="email" value={email} onChange={setEmail} autoComplete="username" placeholder="nom@vitafoam.mg" required autoFocus /></Field>

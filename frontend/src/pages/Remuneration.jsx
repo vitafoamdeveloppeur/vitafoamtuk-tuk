@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import { post, qs, exportUrl, docUrl } from '../lib/api.js'
-import { ariary, dateFr, nomComplet } from '../lib/format.js'
+import { ariary, dateFr, nomComplet, tel } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
-  useApp, useCan, useApi, useFilters, useAction, PageHead, PageTabs, Card, DataTable, Pagination, Toolbar, SearchBox, Select, AgenceSelect, PeriodePicker,
+  useApp, useCan, useApi, useFilters, useAction, PageHead, Card, DataTable, Pagination, Toolbar, PlusFiltres, SearchBox, Select, AgenceSelect, PeriodePicker,
   Badge, Button, ErrorBox, Loading, PromptModal, Link, Icon, Stat, Info,
 } from '../components/ui.jsx'
 import { Controles } from './Fiches.jsx'
 
-const ONGLETS = [{ to: '/commissions', label: 'Commissions', droit: 'commissions.lire' }, { to: '/paiements', label: 'Paiements', droit: 'paiements.lire' }]
 
 export default function Remuneration({ path }) {
   return path === '/paiements' ? <Paiements /> : <Commissions />
@@ -26,22 +25,23 @@ function Commissions() {
   const tot = Object.fromEntries((data?.totaux || []).map(t => [t.statut, t]))
   return (
     <>
-      <PageHead title="Rémunération" subtitle="Commissions des conducteurs : contrôle, validation par le Responsable, paiement">
+      <PageHead title="Commissions" subtitle="Ce que les conducteurs ont gagné, à valider avant paiement">
         {can('commissions.exporter') && <a className="btn btn-ghost" href={exportUrl('commissions', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/commissions" />
       <div className="stats">
         {['a_valider', 'validee', 'bloquee', 'payee'].map(s => (
-          <Stat key={s} icon={{ a_valider: 'hourglass_top', validee: 'verified', bloquee: 'lock', payee: 'paid' }[s]} label={ref.STATUTS_COMMISSION[s]}
-            value={ariary(tot[s]?.total)} hint={`${tot[s]?.nb || 0} ligne(s)`} tone={{ a_valider: 'amber', validee: 'blue', bloquee: 'red', payee: 'green' }[s]} onClick={() => set('statut', s)} />
+          <Stat key={s} label={ref.STATUTS_COMMISSION[s]}
+            value={ariary(tot[s]?.total)} hint={`${tot[s]?.nb || 0} ligne(s)`} onClick={() => set('statut', s)} />
         ))}
       </div>
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Code conducteur, client, n° de fiche" />
         <Select value={f.statut} onChange={v => set('statut', v)} options={ref.STATUTS_COMMISSION} placeholder="Tous les statuts" />
-        <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_COMMISSION} placeholder="Tous les types" />
-        <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
-        <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
+        <PlusFiltres valeurs={{ type: f.type, agence: f.agence, du: f.du, au: f.au }} onEffacer={set}>
+          <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_COMMISSION} placeholder="Tous les types" />
+          <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
+          <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
+        </PlusFiltres>
       </Toolbar>
       {can('commissions.valider') && sel.length > 0 && (
         <div className="selection-bar"><span>{sel.length} commission(s)</span>
@@ -53,17 +53,17 @@ function Commissions() {
         {loading && !data ? <Loading /> : (
           <DataTable rows={data?.rows} empty="Aucune commission." selectable={can('commissions.valider') ? r => r.statut === 'a_valider' : null} selected={sel} onSelect={setSel}
             onRow={r => setOuvert(ouvert === r.id ? null : r.id)} columns={[
-              { label: 'Date', render: r => dateFr(r.created_at) },
-              { label: 'Conducteur', render: r => <Link to={`/conducteurs/${r.conducteur_id}`}><b>{r.conducteur_code}</b></Link> },
+              { label: 'Date', render: r => dateFr(r.created_at, false) },
+              { label: 'Conducteur', render: r => <Link to={`/conducteurs/${r.conducteur_id}`} className="insecable"><b>{r.conducteur_code}</b></Link> },
               { label: 'Client / fiche', render: r => <>{nomComplet(r.client_nom, r.client_prenom)}<div className="muted small">{r.fiche ? <Link to={`/fiches/${r.fiche_suivi_id}`}>{r.fiche}</Link> : '—'}{r.vente_reference ? ` · ${r.vente_reference}` : ''}</div></> },
               { label: 'Type', render: r => <>{ref.TYPES_COMMISSION[r.type]}<div className="muted small">{ref.NIVEAUX[r.niveau]}</div></> },
-              { label: 'Calcul', render: r => (r.type === 'complement' ? <span className="small">{ariary(r.montant_bareme)} − {ariary(r.montant_deduit)}</span> : <span className="muted small">barème {ariary(r.montant_bareme)}</span>) },
+              { label: 'Calcul', render: r => (r.type === 'complement' ? <span className="small insecable">{ariary(r.montant_bareme)} − {ariary(r.montant_deduit)}</span> : <span className="muted small insecable">barème {ariary(r.montant_bareme)}</span>) },
               { label: 'Montant', num: true, render: r => <b>{ariary(r.montant)}</b> },
               { label: 'Statut', render: r => <><Badge statut={r.statut} refName="STATUTS_COMMISSION" />{r.motif && <div className="muted small">{r.motif}</div>}{ouvert === r.id && <Controles controles={r.controles} />}</> },
               can('commissions.valider') && { label: '', render: r => (
                 <div className="row-actions">
-                  {r.statut === 'a_valider' && <Button variant="ghost" icon="check" title="Valider" busy={busy === r.id} onClick={() => run(r.id, () => post(`commissions/${r.id}/valider`), 'Commission validée.', reload)} />}
-                  {['a_valider', 'bloquee'].includes(r.statut) && <Button variant="ghost" icon="block" title="Rejeter" onClick={() => setRejet(r)} />}
+                  {r.statut === 'a_valider' && <Button icon="check" busy={busy === r.id} onClick={() => run(r.id, () => post(`commissions/${r.id}/valider`), 'Commission validée.', reload)}>Valider</Button>}
+                  {['a_valider', 'bloquee'].includes(r.statut) && <Button variant="ghost" onClick={() => setRejet(r)}>Rejeter</Button>}
                 </div>
               ) },
             ].filter(Boolean)} />
@@ -83,14 +83,26 @@ function Paiements() {
   const etat = useApi(`paiements/etat${qs({ agence: f.agence })}`)
   const { data, error, loading, reload } = useApi(`paiements${qs(f)}`)
   const jours = ['', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche']
+  const [refus, setRefus] = useState(null)
+  const demandes = etat.data?.demandes || []
   const totalNet = (etat.data?.lignes || []).reduce((s, l) => s + l.net, 0)
   return (
     <>
-      <PageHead title="Rémunération" subtitle="Paiement hebdomadaire des conducteurs">
+      <PageHead title="Paiements" subtitle="Conducteurs à payer et paiements déjà faits">
         {can('paiements.exporter') && <a className="btn btn-ghost" href={exportUrl('paiements', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
       </PageHead>
-      <PageTabs tabs={ONGLETS} current="/paiements" />
       <Toolbar><AgenceSelect value={f.agence} onChange={v => set('agence', v)} /></Toolbar>
+      {demandes.length > 0 && (
+        <Card title={`Demandes de paiement des conducteurs (${demandes.length})`} pad={false}>
+          <DataTable rows={demandes} columns={[
+            { label: 'Conducteur', render: d => <><b>{d.code}</b><div className="muted small">{nomComplet(d.nom, d.prenom)}</div></> },
+            { label: 'Agence', key: 'agence' }, { label: 'Date', render: d => dateFr(d.created_at) },
+            { label: 'Paiement souhaité', render: d => <>{d.mode_paiement === 'mobile_money' ? `${ref.OPERATEURS[d.operateur_mobile]} ${tel(d.numero_mobile_money)}` : ref.MODES_PAIEMENT_CONDUCTEUR.especes}{d.paiement_modifie_le && <div className="texte-alerte small">Modifié par le conducteur le {dateFr(d.paiement_modifie_le)}</div>}</> },
+            { label: 'Demandé', num: true, render: d => ariary(d.montant) }, { label: 'Net dû', num: true, render: d => <b>{ariary(d.net)}</b> },
+            can('paiements.payer') && { label: '', render: d => <div className="row-actions">{d.net > 0 && <Button icon="payments" onClick={() => navigate(`/conducteurs/${d.conducteur_id}`)}>Payer</Button>}<Button variant="ghost" icon="block" title="Refuser la demande" onClick={() => setRefus(d)} /></div> },
+          ].filter(Boolean)} />
+        </Card>
+      )}
       <Card title={`À payer${etat.data ? ` (jour de paiement : ${jours[etat.data.jour_paiement]})` : ''}`} actions={<b>{ariary(totalNet)}</b>} pad={false}>
         {etat.loading && !etat.data ? <Loading /> : (
           <DataTable rows={(etat.data?.lignes || []).map(l => ({ ...l, id: l.conducteur_id }))} empty="Aucune commission validée en attente de paiement." columns={[
@@ -122,6 +134,7 @@ function Paiements() {
         )}
       </Card>
       <Pagination data={data} onPage={p => set('page', p)} />
+      {refus && <PromptModal title={`Refuser la demande de ${refus.code}`} label="Motif (visible par le conducteur)" confirm="Refuser" danger onClose={() => setRefus(null)} onSubmit={async m => { await post(`paiements/demandes/${refus.id}/refuser`, { motif: m }); etat.reload() }} />}
     </>
   )
 }

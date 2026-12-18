@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from './lib/api.js'
 import { navigate, useLocation, match } from './lib/router.js'
-import { AppContext, Icon, Link, Loading, Button, ThemeToggle } from './components/ui.jsx'
+import { AppContext, Icon, Link, Loading, Button, ThemeToggle, useToasts } from './components/ui.jsx'
 import Login, { ChangerMotDePasse } from './pages/Login.jsx'
 
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
@@ -14,32 +14,49 @@ const Alertes = lazy(() => import('./pages/Alertes.jsx'))
 const Rapports = lazy(() => import('./pages/Rapports.jsx'))
 const Journaux = lazy(() => import('./pages/Journaux.jsx'))
 const Admin = lazy(() => import('./pages/Admin.jsx'))
+const Indicateur = lazy(() => import('./pages/Indicateur.jsx'))
+const PagePerso = lazy(() => import('./pages/PagePerso.jsx'))
+const AccesConducteurs = lazy(() => import('./pages/AccesConducteurs.jsx'))
+const Aide = lazy(() => import('./pages/Aide.jsx'))
 const MonEspace = lazy(() => import('./pages/MonEspace.jsx'))
 
-// Menu principal : [titre de groupe, [[libellé, icône, [[chemin, droit], …onglets], motifs actifs]]]
+// Menu principal : [groupe, [[libellé, icône, [[chemin, droit], …onglets], motifs actifs, [compteur, texte]]]]
 const MENU = [
-  ['Travail du jour', [
-    ['Tableau de bord', 'dashboard', [['/tableau-de-bord', 'tableau_bord.lire']]],
+  ['', [
+    ['Tableau de bord', 'dashboard', [['/tableau-de-bord', 'tableau_bord.lire']], ['/tableau-de-bord/']],
     ['Nouveau client', 'person_add', [['/fiches/nouvelle', 'fiches.creer']]],
-    ['Fiches de suivi', 'assignment', [['/fiches', 'fiches.lire']], ['/fiches/']],
+  ]],
+  ['Clients et ventes', [
+    ['Fiches de suivi', 'assignment', [['/fiches', 'fiches.lire']], ['/fiches/'], ['fiches_a_valider', 'visite(s) à valider']],
+    ['Clients', 'groups', [['/clients', 'clients.lire']], ['/clients/']],
+    ['Ventes', 'shopping_cart', [['/ventes', 'ventes.lire']], [], ['ventes_a_approuver', 'achat(s) hors Odoo à valider']],
+  ]],
+  ['Conducteurs', [
     ['Conducteurs', 'electric_rickshaw', [['/conducteurs', 'conducteurs.lire']], ['/conducteurs/']],
-    ['Clients', 'groups', [['/clients', 'clients.lire'], ['/ventes', 'ventes.lire']], ['/clients/']],
+    ['Inscriptions', 'playlist_add', [['/inscriptions', 'inscriptions.valider']], [], ['inscriptions', 'inscription(s) à valider']],
+    ['Logins conducteurs', 'lock', [['/acces-conducteurs', 'conducteurs.modifier']]],
   ]],
-  ['Argent des conducteurs', [
-    ['Rémunération', 'payments', [['/commissions', 'commissions.lire'], ['/paiements', 'paiements.lire']]],
-    ['Alertes', 'warning', [['/alertes', 'alertes.lire']]],
+  ['Argent', [
+    ['Commissions', 'paid', [['/commissions', 'commissions.lire']], [], ['commissions_a_valider', 'commission(s) à valider']],
+    ['Paiements', 'payments', [['/paiements', 'paiements.lire']], [], ['commissions_a_payer', 'commission(s) à payer']],
   ]],
-  ['Pilotage', [
-    ['Rapports', 'bar_chart', [['/rapports', 'rapports.lire'], ['/comptes-rendus', 'comptes_rendus.lire']], ['/comptes-rendus/']],
-    ['Journaux', 'history', [['/historique', 'historique.lire'], ['/audit', 'audit.lire'], ['/odoo', 'parametres.lire']]],
+  ['Suivi', [
+    ['Alertes', 'warning', [['/alertes', 'alertes.lire']], [], ['alertes_ouvertes', 'alerte(s) ouverte(s)']],
+    ['Rapports', 'bar_chart', [['/rapports', 'rapports.lire']]],
+    ['Comptes-rendus', 'description', [['/comptes-rendus', 'comptes_rendus.lire']], ['/comptes-rendus/'], ['comptes_rendus_a_valider', 'compte(s)-rendu(s) à relire']],
+    ['Historique', 'history', [['/historique', 'historique.lire'], ['/audit', 'audit.lire'], ['/odoo', 'parametres.lire']]],
   ]],
-  ['Administration', [
-    ['Configuration', 'settings', [['/agences', 'agences.lire'], ['/utilisateurs', 'utilisateurs.lire'], ['/roles', 'roles.lire'], ['/parametres', 'parametres.lire']], ['/agences/']],
+  ['Réglages', [
+    ['Agences', 'shop', [['/agences', 'agences.lire']], ['/agences/']],
+    ['Utilisateurs', 'person', [['/utilisateurs', 'utilisateurs.lire']]],
+    ['Rôles et droits', 'verified', [['/roles', 'roles.lire']]],
+    ['Paramètres et barème', 'settings', [['/parametres', 'parametres.lire']]],
+    ['Personnalisation', 'sliders', [['/personnalisation', 'parametres.lire']]],
   ]],
 ]
 
 const ROUTES = [
-  ['/tableau-de-bord', Dashboard],
+  ['/tableau-de-bord', Dashboard], ['/tableau-de-bord/detail/:cle', Indicateur],
   ['/fiches/nouvelle', NouveauClient],
   ['/fiches', Fiches], ['/fiches/:id', Fiches],
   ['/conducteurs', Conducteurs], ['/conducteurs/nouveau', Conducteurs], ['/conducteurs/:id', Conducteurs], ['/conducteurs/:id/modifier', Conducteurs],
@@ -48,30 +65,29 @@ const ROUTES = [
   ['/alertes', Alertes],
   ['/rapports', Rapports], ['/comptes-rendus', Rapports], ['/comptes-rendus/:id', Rapports],
   ['/historique', Journaux], ['/audit', Journaux], ['/odoo', Journaux],
-  ['/agences', Admin], ['/agences/:id', Admin], ['/utilisateurs', Admin], ['/roles', Admin], ['/parametres', Admin],
-  ['/mon-espace', MonEspace],
+  ['/agences', Admin], ['/agences/:id', Admin], ['/utilisateurs', Admin], ['/roles', Admin], ['/parametres', Admin], ['/personnalisation', Admin],
+  ['/inscriptions', AccesConducteurs], ['/acces-conducteurs', AccesConducteurs],
+  ['/p/:id', PagePerso],
+  ['/mon-espace', MonEspace], ['/aide', Aide],
 ]
 
-function sections(user) {
+/** Menu selon les droits, avec les noms, les pages masquées et les pages ajoutées réglés dans Personnalisation */
+function sections(user, perso) {
   const can = d => user.droits.includes(d)
-  return MENU.map(([titre, entrees]) => [titre, entrees.map(([label, icon, onglets, autres = []]) => {
-    const visibles = onglets.filter(([, d]) => can(d))
-    return visibles.length ? { label, icon, to: visibles[0][0], actifs: [...visibles.map(o => o[0]), ...autres] } : null
-  }).filter(Boolean)]).filter(([, e]) => e.length)
+  const reglages = perso?.pages || {}
+  const ajoutees = (perso?.pagesPerso || []).map(p => ({ label: p.titre, icon: p.icone, to: `/p/${p.id}`, actifs: [`/p/${p.id}`] }))
+  const menu = MENU.map(([titre, entrees]) => [titre, entrees.map(([label, icon, onglets, autres = [], compteur]) => {
+    const permis = onglets.filter(([, d]) => can(d))
+    const visibles = permis.filter(([c]) => !reglages[c]?.masquee)
+    if (!visibles.length) return null
+    // Une entrée qui regroupe plusieurs onglets garde son nom : chaque onglet porte le sien
+    const nom = visibles.length === 1 || onglets.length === 1 ? reglages[visibles[0][0]]?.menu : null
+    return { label: nom || label, icon, to: visibles[0][0], actifs: [...permis.map(o => o[0]), ...autres], compteur }
+  }).filter(Boolean)])
+  if (ajoutees.length) menu.splice(menu.length - 1, 0, ['Vos pages', ajoutees])
+  return menu.filter(([, e]) => e.length)
 }
 const estActif = (e, path) => e.actifs.some(a => (a.endsWith('/') ? path.startsWith(a) && path !== '/fiches/nouvelle' : path === a))
-
-function Toasts({ items, onClose }) {
-  return (
-    <div className="toasts">
-      {items.map(t => (
-        <div key={t.id} className={`toast toast-${t.type}`} role="status" onClick={() => onClose(t.id)}>
-          <Icon name={t.type === 'erreur' ? 'error' : 'check_circle'} /><span>{t.message}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
 
 function GlobalSearch() {
   const [q, setQ] = useState('')
@@ -96,9 +112,80 @@ function GlobalSearch() {
 
 const initiales = nom => String(nom || '').split(' ').filter(Boolean).slice(0, 2).map(m => m[0].toUpperCase()).join('')
 
+/** Travail en attente affiché dans le menu : relu à chaque page, après chaque enregistrement et toutes les deux minutes */
+function useAttente(path) {
+  const [attente, setAttente] = useState({})
+  useEffect(() => {
+    let actif = true
+    let t
+    const lire = () => { if (!document.hidden) api('attente').then(d => { if (actif) setAttente(d) }).catch(() => {}) }
+    const bientot = () => { clearTimeout(t); t = setTimeout(lire, 300) }
+    lire()
+    const minuterie = setInterval(lire, 120000)
+    window.addEventListener('tuktuk:modifie', bientot)
+    return () => { actif = false; clearTimeout(t); clearInterval(minuterie); window.removeEventListener('tuktuk:modifie', bientot) }
+  }, [path])
+  return attente
+}
+
+const lireFermes = () => { try { return JSON.parse(localStorage.getItem('tuktuk:groupes')) || ['Réglages'] } catch { return ['Réglages'] } }
+
+function Navigation({ menu, path }) {
+  const attente = useAttente(path)
+  const [fermes, setFermes] = useState(lireFermes)
+  const nav = useRef(null)
+  const courant = menu.find(([, entrees]) => entrees.some(e => estActif(e, path)))?.[0]
+  // Le groupe de la page ouverte se déplie tout seul
+  useEffect(() => { setFermes(f => (f.includes(courant) ? f.filter(x => x !== courant) : f)) }, [courant, path])
+  const courantFerme = fermes.includes(courant)
+  useEffect(() => { nav.current?.querySelector('.nav-item.active')?.scrollIntoView({ block: 'nearest' }) }, [path, courantFerme])
+  const basculer = titre => {
+    const suite = fermes.includes(titre) ? fermes.filter(x => x !== titre) : [...fermes, titre]
+    setFermes(suite)
+    try { localStorage.setItem('tuktuk:groupes', JSON.stringify(suite)) } catch { /* stockage indisponible */ }
+  }
+  const nb = e => (e.compteur && attente[e.compteur[0]]) || 0
+  return (
+    <nav aria-label="Menu principal" ref={nav}>
+      {menu.map(([titre, entrees]) => {
+        const ferme = titre !== '' && fermes.includes(titre)
+        const total = entrees.reduce((t, e) => t + nb(e), 0)
+        return (
+          <div key={titre || 'accueil'} className="nav-group">
+            {titre && <button type="button" className="nav-title" aria-expanded={!ferme} onClick={() => basculer(titre)}><span>{titre}</span>{ferme && total > 0 && <em className="nav-nb">{total}</em>}<Icon name="chevron_right" size={11} /></button>}
+            {!ferme && entrees.map(e => (
+              <Link key={e.to} to={e.to} className={`nav-item${estActif(e, path) ? ' active' : ''}`} title={nb(e) ? `${nb(e)} ${e.compteur[1]}` : undefined}>
+                <Icon name={e.icon} size={16} /><span>{e.label}</span>{nb(e) > 0 && <em className="nav-nb">{nb(e) > 99 ? '99+' : nb(e)}</em>}
+              </Link>
+            ))}
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+// Menu de gauche caché sur grand écran : choix gardé sur cet appareil
+const lireReplie = () => { try { return localStorage.getItem('tuktuk:menu') === 'cache' } catch { return false } }
+const PETIT_ECRAN = '(max-width: 1056px)'
+
 function Shell({ user, children, path, onLogout, menu }) {
   const [ouvert, setOuvert] = useState(false)
+  const [replie, setReplie] = useState(lireReplie)
+  const [petit, setPetit] = useState(() => window.matchMedia(PETIT_ECRAN).matches)
   const [profil, setProfil] = useState(false)
+  useEffect(() => {
+    const m = window.matchMedia(PETIT_ECRAN)
+    const f = () => { setPetit(m.matches); setOuvert(false) }
+    m.addEventListener('change', f)
+    return () => m.removeEventListener('change', f)
+  }, [])
+  const menuVisible = petit ? ouvert : !replie
+  const basculerMenu = () => {
+    if (petit) { setOuvert(o => !o); return }
+    setReplie(!replie)
+    try { localStorage.setItem('tuktuk:menu', replie ? 'affiche' : 'cache') } catch { /* stockage indisponible */ }
+  }
   const can = d => user.droits.includes(d)
   useEffect(() => { setOuvert(false); setProfil(false) }, [path])
   useEffect(() => {
@@ -107,18 +194,18 @@ function Shell({ user, children, path, onLogout, menu }) {
     return () => document.removeEventListener('keydown', k)
   }, [])
   return (
-    <div className={`shell${ouvert ? ' menu-ouvert' : ''}`}>
+    <div className={`shell${ouvert ? ' menu-ouvert' : ''}${replie ? ' menu-cache' : ''}`}>
       <header className="entete-app">
-        <button type="button" className="entete-btn burger" onClick={() => setOuvert(o => !o)} aria-label={ouvert ? 'Fermer le menu' : 'Ouvrir le menu'}><Icon name={ouvert ? 'close' : 'menu'} size={18} /></button>
-        <Link to="/" className="entete-marque"><b>Suivi</b>&nbsp;Tuk-tuk<span className="lg-only">&nbsp;&amp; Cyclo</span></Link>
+        <button type="button" className="entete-btn burger" onClick={basculerMenu} title={menuVisible ? 'Cacher le menu' : 'Afficher le menu'} aria-label={menuVisible ? 'Cacher le menu' : 'Afficher le menu'} aria-expanded={menuVisible} aria-controls="menu-principal"><Icon name={petit && ouvert ? 'close' : 'menu'} size={20} /></button>
         <GlobalSearch />
         <div className="entete-droite">
+          {can('fiches.creer') && path !== '/fiches/nouvelle' && <Link to="/fiches/nouvelle" className="btn btn-primary entete-nouveau" title="Nouveau client"><Icon name="add" size={18} /><span>Nouveau client</span></Link>}
+          <Link to="/aide" className="entete-btn" title="Aide"><Icon name="help" size={18} /></Link>
           <ThemeToggle className="entete-btn" />
-          {can('fiches.creer') && <Link to="/fiches/nouvelle" className="entete-btn" title="Nouveau client"><Icon name="add" size={18} /></Link>}
-          {can('alertes.lire') && <Link to="/alertes" className="entete-btn" title="Alertes"><Icon name="notifications" size={17} /></Link>}
+          {can('alertes.lire') && <Link to="/alertes" className="entete-btn" title="Alertes"><Icon name="notifications" size={18} /></Link>}
           <div className="profil">
-            <button type="button" className={`entete-btn${profil ? ' on' : ''}`} onClick={() => setProfil(p => !p)} aria-label="Mon compte" aria-expanded={profil}>
-              <span className="avatar">{initiales(user.nom)}</span>
+            <button type="button" className={`entete-compte${profil ? ' on' : ''}`} onClick={() => setProfil(p => !p)} aria-label="Mon compte" aria-expanded={profil}>
+              <span className="avatar">{initiales(user.nom)}</span><span className="compte-nom"><b>{user.nom}</b><small>{user.roleLibelle}</small></span>
             </button>
             {profil && (
               <>
@@ -134,16 +221,10 @@ function Shell({ user, children, path, onLogout, menu }) {
         </div>
       </header>
       <div className="overlay" onClick={() => setOuvert(false)} />
-      <aside className="sidebar">
-        <nav>
-          {menu.map(([titre, entrees]) => (
-            <div key={titre} className="nav-group">
-              <div className="nav-title">{titre}</div>
-              {entrees.map(e => <Link key={e.label} to={e.to} className={`nav-item${estActif(e, path) ? ' active' : ''}`}><Icon name={e.icon} size={16} /><span>{e.label}</span></Link>)}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-foot"><b>{user.nom}</b><span>{user.roleLibelle}</span><span>© {new Date().getFullYear()} Vitafoam Madagascar</span></div>
+      <aside className="sidebar" id="menu-principal">
+        <Link to="/" className="marque"><img src="/vitafoam-logo.png" alt="Vitafoam" /><span>Suivi Tuk-tuk &amp; Cyclo</span></Link>
+        <Navigation menu={menu} path={path} />
+        <div className="sidebar-foot"><span>© {new Date().getFullYear()} Vitafoam Madagascar</span></div>
       </aside>
       <main className="main">
         <div className="content"><div className="page" key={path}>{children}</div></div>
@@ -155,14 +236,8 @@ function Shell({ user, children, path, onLogout, menu }) {
 export default function App() {
   const [user, setUser] = useState(undefined)
   const [refData, setRefData] = useState(null)
-  const [toasts, setToasts] = useState([])
+  const [toast, toasts] = useToasts()
   const { path, search } = useLocation()
-
-  const toast = useCallback((message, type = 'succes') => {
-    const id = Math.random()
-    setToasts(t => [...t, { id, message, type }])
-    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), type === 'erreur' ? 6000 : 3200)
-  }, [])
 
   const chargerRef = useCallback(() => api('ref').then(setRefData).catch(() => {}), [])
   useEffect(() => { api('auth/me').then(d => setUser(d.user)).catch(() => setUser(null)) }, [])
@@ -181,9 +256,8 @@ export default function App() {
   if (user.motDePasseProvisoire) return <ChangerMotDePasse onDone={() => setUser({ ...user, motDePasseProvisoire: false })} onLogout={logout} />
   if (!refData) return <Loading />
 
-  const menu = sections(user)
-  const entree = menu.flatMap(([, e]) => e).find(e => estActif(e, path))
-  const ctx = { user, ref: refData.ref, agences: refData.agences, roles: refData.roles, odooUrl: refData.odooUrl, entreprise: refData.entreprise, toast, reloadRef: chargerRef, setUser, pageIcon: entree?.icon }
+  const menu = sections(user, refData.perso)
+  const ctx = { user, ref: refData.ref, agences: refData.agences, roles: refData.roles, odooUrl: refData.odooUrl, entreprise: refData.entreprise, toast, reloadRef: chargerRef, setUser, perso: refData.perso, path }
   let Page = null
   let params = {}
   for (const [pattern, Comp] of ROUTES) {
@@ -199,7 +273,7 @@ export default function App() {
           )}
         </Suspense>
       </Shell>
-      <Toasts items={toasts} onClose={id => setToasts(t => t.filter(x => x.id !== id))} />
+      {toasts}
     </AppContext.Provider>
   )
 }

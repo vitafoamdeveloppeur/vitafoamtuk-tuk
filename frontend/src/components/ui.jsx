@@ -22,7 +22,7 @@ const lireTheme = () => { try { return localStorage.getItem('tuktuk:theme') || '
 export function appliquerTheme(t) {
   const sombre = t === 'dark' || (t === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
   document.documentElement.dataset.theme = sombre ? 'dark' : 'light'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', sombre ? '#0b0f1a' : '#0c1445')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', sombre ? '#081a2e' : '#0a2747')
 }
 export function useTheme() {
   const [theme, setTheme] = useState(lireTheme)
@@ -69,21 +69,28 @@ export function Button({ icon, children, variant = 'primary', busy, className = 
   )
 }
 
+/** En-tête de page. Titre, sous-titre, consigne et boutons se règlent dans Réglages › Personnalisation. */
 export function PageHead({ title, subtitle, children, back }) {
   const app = useApp()
-  const icone = app?.pageIcon
+  const cfg = app?.perso?.pages?.[app.path] || {}
   return (
-    <div className="page-head">
-      <div className="page-titre">
-        {icone && <span className="page-ico"><Icon name={icone} size={22} /></span>}
-        <div>
-          {back && <Link to={back} className="back"><Icon name="arrow_back" size={14} /> Retour</Link>}
-          <h1>{title}</h1>
-          {subtitle && <p className="muted">{subtitle}</p>}
+    <>
+      <div className="page-head">
+        <div className="page-titre">
+          {back === 'precedent' ? <button type="button" className="back" onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/'))}><Icon name="arrow_back" size={14} /> Retour</button>
+            : back && <Link to={back} className="back"><Icon name="arrow_back" size={14} /> Retour</Link>}
+          <h1>{cfg.titre || title}</h1>
+          {(cfg.sous_titre || subtitle) && <p className="muted">{cfg.sous_titre || subtitle}</p>}
+        </div>
+        <div className="page-actions">
+          {cfg.boutons?.map(b => (b.lien.startsWith('/')
+            ? <Link key={b.libelle + b.lien} to={b.lien} className="btn btn-ghost">{b.icone && <Icon name={b.icone} size={18} />}<span>{b.libelle}</span></Link>
+            : <a key={b.libelle + b.lien} href={b.lien} className="btn btn-ghost" target="_blank" rel="noreferrer">{b.icone && <Icon name={b.icone} size={18} />}<span>{b.libelle}</span></a>))}
+          {children}
         </div>
       </div>
-      <div className="page-actions">{children}</div>
-    </div>
+      {cfg.note && <Info><span className="pre">{cfg.note}</span></Info>}
+    </>
   )
 }
 
@@ -102,28 +109,42 @@ export function Tabs({ tabs, value, onChange }) {
 /** Onglets de navigation entre pages (ex. Rémunération = Commissions + Paiements) */
 export function PageTabs({ tabs, current }) {
   const can = useCan()
-  const visibles = tabs.filter(t => !t.droit || can(t.droit))
+  const pages = useApp().perso?.pages || {}
+  const visibles = tabs.filter(t => (!t.droit || can(t.droit)) && !(pages[t.to]?.masquee && t.to !== current))
   if (visibles.length < 2) return null
   return (
     <div className="tabs page-tabs">
-      {visibles.map(t => <Link key={t.to} to={t.to} className={current === t.to ? 'active' : ''}>{t.label}</Link>)}
+      {visibles.map(t => <Link key={t.to} to={t.to} className={current === t.to ? 'active' : ''}>{pages[t.to]?.menu || t.label}</Link>)}
     </div>
   )
 }
 
-export function Stat({ icon, label, value, hint, tone = 'blue', onClick }) {
-  return (
-    <div className={`stat stat-${tone}${onClick ? ' clickable' : ''}`} onClick={onClick} role={onClick ? 'button' : undefined}>
-      <div className="stat-top">
-        <div className="stat-label">{label}</div>
-        <div className="stat-ico"><Icon name={icon} size={18} /></div>
-      </div>
-      <div className="stat-body">
-        <div className="stat-value">{value}</div>
-        {hint && <div className="stat-hint">{hint}</div>}
-      </div>
-    </div>
+/** Carte d'indicateur. Avec onClick, c'est un bouton qui ouvre la liste derrière le chiffre. */
+export function Stat({ label, value, hint, onClick }) {
+  const contenu = (
+    <>
+      <span className="stat-top">
+        <span className="stat-label">{label}</span>
+        {onClick && <Icon name="chevron_right" size={14} className="stat-fleche" />}
+      </span>
+      <span className="stat-value">{value}</span>
+      {hint && <span className="stat-hint">{hint}</span>}
+    </>
   )
+  return onClick
+    ? <button type="button" className="stat clickable" onClick={onClick} title={`Voir le détail : ${label}`}>{contenu}</button>
+    : <div className="stat">{contenu}</div>
+}
+
+/** Liste derrière chaque indicateur : libellé, droit nécessaire, icône */
+export const INDICATEURS = {
+  conducteurs: ['Conducteurs actifs', 'conducteurs.lire'], orientes: ['Clients orientés', 'clients.lire'], acheteurs: ['Clients acheteurs', 'clients.lire'],
+  ca: ['CA encaissé', 'ventes.lire'], commissions: ['Commissions', 'commissions.lire'], dues: ['Reste dû', 'commissions.lire'], payes: ['Payé', 'paiements.lire'],
+}
+/** Renvoie, pour un indicateur, l'action « ouvrir le détail » (undefined si l'utilisateur n'a pas le droit de voir la liste) */
+export function useDetail(filtres) {
+  const can = useCan()
+  return cle => (can(INDICATEURS[cle][1]) ? () => navigate(`/tableau-de-bord/detail/${cle}${qs(filtres)}`) : undefined)
 }
 
 export function Card({ title, actions, children, className = '', pad = true }) {
@@ -153,14 +174,27 @@ export function Info({ tone = 'bleu', icon = 'info', children }) {
 }
 
 // ---------------------------------------------------------------- formulaires
-export function Field({ label, hint, error, children, required, className = '' }) {
+function useReglageChamp(champ) {
+  const app = useApp()
+  if (!champ) return null
+  const [entite, cle] = champ.split('.')
+  return app?.perso?.champs?.[entite]?.[cle]
+}
+
+/** champ : « formulaire.cle » d'un champ d'origine, dont libellé, aide, visibilité et obligation se règlent sans code */
+export function Field({ label, hint, error, children, required, className = '', champ, groupe }) {
+  const cfg = useReglageChamp(champ)
+  if (cfg?.masque) return null
+  if (cfg) { label = cfg.libelle || label; hint = cfg.aide || hint; required = required || cfg.obligatoire }
+  /* groupe : plusieurs boutons à l'intérieur ; un <label> cliquerait sur le premier */
+  const Balise = groupe ? 'div' : 'label'
   return (
-    <label className={`field ${className}`}>
+    <Balise className={`field ${className}`} {...(groupe ? { role: 'group', 'aria-label': label } : {})}>
       <span className="field-label">{label}{required && <b className="req"> *</b>}</span>
       {children}
       {hint && !error && <span className="field-hint">{hint}</span>}
       {error && <span className="field-error">{error}</span>}
-    </label>
+    </Balise>
   )
 }
 
@@ -179,7 +213,10 @@ export function Select({ value, onChange, options, placeholder, ...p }) {
     </select>
   )
 }
-export function Check({ checked, onChange, label }) {
+export function Check({ checked, onChange, label, champ }) {
+  const cfg = useReglageChamp(champ)
+  if (cfg?.masque) return null
+  if (cfg?.libelle) label = cfg.libelle
   return <label className="check"><input type="checkbox" checked={!!checked} onChange={e => onChange(e.target.checked)} /> <span>{label}</span></label>
 }
 
@@ -251,7 +288,15 @@ export function useFilters(defaults = {}) {
 }
 
 /** Tableau de données avec pagination serveur */
-export function DataTable({ columns, rows, empty, onRow, selectable, selected, onSelect, rowKey = 'id' }) {
+export function DataTable({ columns: demandees, rows, empty, onRow, selectable, selected, onSelect, rowKey = 'id' }) {
+  const app = useApp()
+  // Une colonne liée à un champ d'origine suit son libellé et sa visibilité
+  const columns = demandees.map(c => {
+    if (!c.champ) return c
+    const [entite, cle] = c.champ.split('.')
+    const cfg = app?.perso?.champs?.[entite]?.[cle]
+    return cfg?.masque ? null : cfg?.libelle ? { ...c, label: cfg.libelle } : c
+  }).filter(Boolean)
   if (!rows?.length) return <Empty>{empty}</Empty>
   const allSel = selectable && rows.every(r => selected?.includes(r[rowKey]))
   return (
@@ -267,7 +312,10 @@ export function DataTable({ columns, rows, empty, onRow, selectable, selected, o
           {rows.map(r => (
             <tr key={r[rowKey]} className={onRow ? 'clickable' : ''} onClick={onRow ? e => { if (!e.target.closest('button,a,input,label')) onRow(r) } : undefined}>
               {selectable && <td className="col-check">{selectable(r) && <input type="checkbox" checked={selected.includes(r[rowKey])} onChange={e => onSelect(e.target.checked ? [...selected, r[rowKey]] : selected.filter(x => x !== r[rowKey]))} />}</td>}
-              {columns.map(c => <td key={c.key || c.label} className={c.num ? 'num' : ''} data-label={c.label}>{c.render ? c.render(r) : r[c.key]}</td>)}
+              {columns.map(c => {
+                const v = c.render ? c.render(r) : r[c.key]
+                return <td key={c.key || c.label} className={c.num ? 'num' : c.champ?.endsWith('.telephone') || /^(Date|Téléphone|Code|Fiche|Payé le|N°)/.test(c.label) ? 'insecable' : ''} data-label={c.label}>{v == null || v === false ? null : <div className="cellule">{v}</div>}</td>
+              })}
             </tr>
           ))}
         </tbody>
@@ -289,6 +337,18 @@ export function Pagination({ data, onPage }) {
 
 export function Toolbar({ children }) {
   return <div className="toolbar">{children}</div>
+}
+
+/** Filtres secondaires, repliés tant qu'aucun n'est utilisé. valeurs : filtres concernés, onEffacer reçoit les mêmes clés vides */
+export function PlusFiltres({ valeurs, onEffacer, children }) {
+  const nb = Object.entries(valeurs).filter(([k, v]) => v && !(k === 'au' && valeurs.du)).length
+  const [ouvert, setOuvert] = useState(nb > 0)
+  return (
+    <>
+      <Button variant="ghost" icon="filter" aria-expanded={ouvert} onClick={() => setOuvert(o => !o)}>{nb ? `Filtres (${nb})` : 'Plus de filtres'}</Button>
+      {ouvert && <div className="plus-filtres">{children}{nb > 0 && <Button variant="ghost" onClick={() => onEffacer(Object.fromEntries(Object.keys(valeurs).map(k => [k, ''])))}>Effacer les filtres</Button>}</div>}
+    </>
+  )
 }
 
 export function SearchBox({ value, onChange, placeholder = 'Rechercher…' }) {
@@ -366,6 +426,26 @@ export function BarChart({ labels, series, height = 180, format = v => v }) {
       <div className="chart-legend">{series.map((s, j) => <span key={s.label}><i className={`dot bar-${j}`} />{s.label}</span>)}</div>
     </div>
   )
+}
+
+/** Messages brefs en bas de l'écran : [toast(message, 'succes' | 'erreur'), élément à afficher] */
+export function useToasts() {
+  const [items, setItems] = useState([])
+  const fermer = id => setItems(t => t.filter(x => x.id !== id))
+  const toast = useCallback((message, type = 'succes') => {
+    const id = Math.random()
+    setItems(t => [...t, { id, message, type }])
+    setTimeout(() => fermer(id), type === 'erreur' ? 6000 : 3200)
+  }, [])
+  return [toast, (
+    <div className="toasts" key="toasts">
+      {items.map(t => (
+        <div key={t.id} className={`toast toast-${t.type}`} role="status" onClick={() => fermer(t.id)}>
+          <Icon name={t.type === 'erreur' ? 'error' : 'check_circle'} /><span>{t.message}</span>
+        </div>
+      ))}
+    </div>
+  )]
 }
 
 /** Exécute une action, affiche le résultat dans un toast, puis rafraîchit */

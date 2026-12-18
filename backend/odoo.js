@@ -5,7 +5,7 @@
  */
 import { query, queryOne, execute, transaction, inList } from './db.js'
 import { ApiError, now, ariary, variantesTelephone, parseJson } from './util.js'
-import { TYPES_VEHICULE, TYPES_VENTE } from './ref.js'
+import { TYPES_VENTE } from './ref.js'
 import * as P from './parametres.js'
 import { evenement } from './journal.js'
 import * as Fiches from './fiches.js'
@@ -129,7 +129,7 @@ export async function envoyerClient(clientId, ficheId = null) {
   const fiche = ficheId ? await queryOne('SELECT numero FROM fiches_suivi WHERE id = ?', [ficheId])
     : await queryOne('SELECT numero FROM fiches_suivi WHERE client_id = ? ORDER BY date_visite DESC LIMIT 1', [clientId])
   const champs = {
-    x_code_conducteur: cl.c_code || false, x_type_vehicule: cl.c_type ? TYPES_VEHICULE[cl.c_type] : false,
+    x_code_conducteur: cl.c_code || false, x_type_vehicule: cl.c_type ? { tuktuk: 'Tuk-tuk', cyclo: 'Cyclo-pousse' }[cl.c_type] : false,
     x_agence: cl.a_odoo || cl.a_nom, x_numero_fiche: fiche?.numero || false,
   }
   const nom = [cl.nom, cl.prenom].filter(Boolean).join(' ')

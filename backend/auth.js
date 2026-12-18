@@ -7,6 +7,7 @@ import { query, queryOne, execute, inList } from './db.js'
 import { ApiError, text, now, nowSeconds, parseJson, normaliserTelephone, recordId } from './util.js'
 import { ROLES, TOUS_DROITS, droitsParDefaut, PORTEE_PAR_DEFAUT } from './ref.js'
 import { audit } from './journal.js'
+import * as P from './parametres.js'
 
 export const COOKIE = 'tuktuk_session'
 const TIMING_FALLBACK_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10)
@@ -53,7 +54,9 @@ const USER_COLUMNS = 'u.id, u.nom, u.email, u.telephone, u.role, u.portee, u.act
 async function enrichir(row) {
   const r = (await roles()).find(x => x.cle === row.role)
   const superAdmin = row.role === 'super-admin'
-  const droits = superAdmin ? TOUS_DROITS : (r?.droits || [])
+  // « inscriptions.valider » ne vient pas du rôle : il est donné à des personnes (page Inscriptions)
+  const valideInscriptions = superAdmin || (await P.validateursInscription()).includes(row.id)
+  const droits = [...(superAdmin ? TOUS_DROITS : (r?.droits || [])), ...(valideInscriptions ? ['inscriptions.valider'] : [])]
   const toutes = superAdmin || row.portee === 'toutes'
   const agenceIds = toutes
     ? (await query('SELECT id FROM agences')).map(a => a.id)
