@@ -19,7 +19,7 @@ export default function Dashboard() {
   const taches = a ? [
     [a.fiches_a_valider, 'visites à valider', `/fiches${qs({ statut: 'enregistree', agence })}`, false, 'fiches.valider'],
     [a.commissions_a_valider, 'commissions à valider', `/commissions${qs({ statut: 'a_valider', agence })}`, false, 'commissions.valider'],
-    [a.ventes_a_approuver, 'achats hors Odoo à valider', `/ventes${qs({ origine: 'a_approuver', agence })}`, false, 'ventes.lire'],
+    [a.ventes_a_approuver, 'achats déclarés à valider', `/ventes${qs({ origine: 'a_approuver', agence })}`, false, 'ventes.lire'],
     [a.inscriptions, 'inscriptions de conducteurs à valider', '/inscriptions', false, 'inscriptions.valider'],
     [a.demandes_paiement, 'demandes de paiement', `/paiements${qs({ agence })}`, false, 'paiements.lire'],
     [a.commissions_a_payer, 'commissions à payer', `/paiements${qs({ agence })}`, false, 'paiements.lire'],

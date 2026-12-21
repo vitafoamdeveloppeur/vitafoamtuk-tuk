@@ -4,9 +4,10 @@ import { api, del, post, put, qs, lireImage } from '../lib/api.js'
 import { ariary, dateFr, nomComplet, tel } from '../lib/format.js'
 import { navigate, useLocation } from '../lib/router.js'
 import {
-  AppContext, useApp, useApi, useAction, useToasts, Badge, Button, Card, Check, DL, Empty, ErrorBox, Field, Icon, Info, Input, Link, Loading, Modal, Pagination, SearchBox, Select, Stat, Tabs, ThemeToggle,
+  AppContext, useApp, useApi, useAction, useToasts, Badge, Button, Card, Check, DL, Empty, ErrorBox, Field, Icon, Info, Input, Link, Loading, Modal, Pagination, SearchBox, Select, Stat, Tabs, ThemeToggle, PiedPage,
 } from '../components/ui.jsx'
 import { AuthPage, MotDePasse } from './Login.jsx'
+import { indicesAppareil, envoyerPosition, MENTION } from '../lib/appareil.js'
 
 const E = 'espace-conducteur'
 const JOURS = ['', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche']
@@ -50,6 +51,7 @@ export default function EspaceConducteur() {
           </div>
         </header>
         <main className="ec-large page" key={onglet}><ErrorBox error={error} onRetry={recharger} /><Page /></main>
+        <PiedPage className="ec-large" />
       </div>
       {toasts}
     </AppContext.Provider>
@@ -71,10 +73,14 @@ function Connexion({ onFait }) {
     e.preventDefault()
     setBusy(true)
     setError(null)
-    try { await post(`${E}/connexion`, v); await onFait() } catch (err) { setError(err) } finally { setBusy(false) }
+    try {
+      const r = await post(`${E}/connexion`, { ...v, appareil: await indicesAppareil() })
+      if (r.position) envoyerPosition(`${E}/position`)
+      await onFait()
+    } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <AuthPage titre="Espace conducteur" description="Suivez vos clients et vos gains, et demandez votre paiement." pied={<>Mot de passe oublié ? Demandez à votre agence Vitafoam.<br /><a href="/">Vous travaillez chez Vitafoam ? Connexion du personnel</a></>}>
+    <AuthPage titre="Espace conducteur" description="Suivez vos clients et vos gains, et demandez votre paiement." pied={<>Mot de passe oublié ? Demandez à votre agence Vitafoam.<br /><span className="muted small">{MENTION}</span><br /><a href="/">Vous travaillez chez Vitafoam ? Connexion du personnel</a></>}>
       <form className="auth-formulaire" onSubmit={submit}>
         <ErrorBox error={error} />
         <Field label="Identifiant, code partenaire ou téléphone"><Input value={v.identifiant} onChange={set('identifiant')} placeholder="TT-ABC-0001 ou 034 12 345 67" autoComplete="username" autoCapitalize="characters" required autoFocus /></Field>

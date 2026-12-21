@@ -19,6 +19,7 @@ import * as P from './parametres.js'
 import * as Perso from './perso.js'
 import * as Inscriptions from './inscriptions.js'
 import * as Demandes from './demandes.js'
+import * as Connexions from './connexions.js'
 import * as Docs from './documents.js'
 import { apercu } from './paiements.js'
 
@@ -60,8 +61,9 @@ export async function ouvrirAcces(req, c, user) {
   const ident = b.identifiant === undefined ? (await etatAcces(c.id)).identifiant : await lireIdentifiant(b.identifiant, c)
   const mdp = b.motDePasse ? lireNouveauMotDePasse(b.motDePasse, { ...c, identifiant: ident }) : motDePasseProvisoire()
   await execute(`INSERT INTO conducteurs_acces (conducteur_id, password_hash, actif, provisoire, created_at) VALUES (?, ?, 1, 1, ?)
-    ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), actif = 1, provisoire = 1`, [c.id, await hashPassword(mdp), now()])
+    ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), actif = 1, provisoire = 1, archive_le = NULL`, [c.id, await hashPassword(mdp), now()])
   await ecrireIdentifiant(c, ident)
+  await Connexions.terminerSessions('conducteurs_sessions', 'conducteur_id', c.id, 'Nouveau mot de passe donné par l’agence')
   await execute('DELETE FROM conducteurs_sessions WHERE conducteur_id = ?', [c.id])
   await clearAttempts(`conducteur:${c.id}`)
   await audit(req, user, 'acces_conducteur', 'conducteurs', c.id, `${c.code} : accès ouvert, mot de passe provisoire créé`)
@@ -78,15 +80,41 @@ export async function modifierIdentifiant(req, c, user) {
   return { identifiant: ident || c.code }
 }
 
-export async function fermerAcces(req, c, user) {
-  await execute('UPDATE conducteurs_acces SET actif = 0, password_hash = NULL WHERE conducteur_id = ?', [c.id])
+/** Archiver : connexion impossible, identifiant et mot de passe gardés pour réactiver le login tel quel */
+export async function archiverAcces(req, c, user) {
+  if (!(await etatAcces(c.id)).actif) throw regle("Ce conducteur n'a pas de login actif.")
+  await execute('UPDATE conducteurs_acces SET actif = 0, archive_le = ? WHERE conducteur_id = ?', [now(), c.id])
+  await Connexions.terminerSessions('conducteurs_sessions', 'conducteur_id', c.id, 'Login archivé')
   await execute('DELETE FROM conducteurs_sessions WHERE conducteur_id = ?', [c.id])
-  await audit(req, user, 'acces_conducteur', 'conducteurs', c.id, `${c.code} : accès fermé`)
+  await audit(req, user, 'archiver', 'conducteurs', c.id, `${c.code} : login archivé`)
+  return { ok: true }
+}
+
+/** Réactiver un login archivé, avec le même identifiant et le même mot de passe */
+export async function activerAcces(req, c, user) {
+  if (c.statut === 'radie') throw regle('Ce conducteur est radié : son login ne peut pas être réactivé.')
+  const a = await queryOne('SELECT actif, archive_le, password_hash FROM conducteurs_acces WHERE conducteur_id = ?', [c.id])
+  if (!a?.archive_le || a.actif) throw regle("Ce login n'est pas archivé.")
+  if (!a.password_hash) throw regle('Ce login n’a plus de mot de passe : créez-en un nouveau.')
+  await execute('UPDATE conducteurs_acces SET actif = 1, archive_le = NULL WHERE conducteur_id = ?', [c.id])
+  await clearAttempts(`conducteur:${c.id}`)
+  await audit(req, user, 'activer', 'conducteurs', c.id, `${c.code} : login réactivé`)
+  return { ok: true }
+}
+
+/** Supprimer le login : identifiant libéré, appareils déconnectés. La fiche du conducteur et ses gains ne changent pas. */
+export async function supprimerAcces(req, c, user) {
+  await Connexions.terminerSessions('conducteurs_sessions', 'conducteur_id', c.id, 'Login supprimé')
+  await execute('DELETE FROM conducteurs_sessions WHERE conducteur_id = ?', [c.id])
+  const r = await execute('DELETE FROM conducteurs_acces WHERE conducteur_id = ?', [c.id])
+  if (!r.affectedRows) throw regle("Ce conducteur n'a pas de login.")
+  await audit(req, user, 'supprimer', 'conducteurs', c.id, `${c.code} : login supprimé`)
+  return { ok: true }
 }
 
 export async function etatAcces(conducteurId) {
-  const a = await queryOne('SELECT actif, identifiant, provisoire, derniere_connexion_le, paiement_modifie_le FROM conducteurs_acces WHERE conducteur_id = ?', [conducteurId])
-  return { actif: !!a?.actif, identifiant: a?.identifiant || null, provisoire: !!a?.provisoire, derniere_connexion_le: a?.derniere_connexion_le || null, paiement_modifie_le: a?.paiement_modifie_le || null }
+  const a = await queryOne('SELECT actif, archive_le, identifiant, provisoire, derniere_connexion_le, paiement_modifie_le FROM conducteurs_acces WHERE conducteur_id = ?', [conducteurId])
+  return { actif: !!a?.actif, archive: !a?.actif && !!a?.archive_le, identifiant: a?.identifiant || null, provisoire: !!a?.provisoire, derniere_connexion_le: a?.derniere_connexion_le || null, paiement_modifie_le: a?.paiement_modifie_le || null }
 }
 
 // ---------------------------------------------------------------- session
@@ -158,11 +186,22 @@ r.post('/inscription', route(async (req, res) => {
 }))
 
 r.post('/connexion', route(async (req, res) => {
-  await ouvert()
   const b = req.body || {}
   const ident = String(b.identifiant || '').trim().toUpperCase().replace(/\s+/g, ' ').slice(0, 40)
+  const trace = { type: 'conducteur', identifiant: ident, appareil: b.appareil }
+  try {
+    return await connecter(req, res, b, ident, trace)
+  } catch (e) {
+    if (e instanceof ApiError) await Connexions.enregistrer(req, { ...trace, succes: false, motif: e.message })
+    throw e
+  }
+}))
+
+async function connecter(req, res, b, ident, trace) {
+  await ouvert()
   const telephone = normaliserTelephone(ident)
   const c = ident ? await queryOne(`SELECT ${COLONNES} ${JOINTURES} WHERE c.code = ? OR c.telephone = ? OR ac.identifiant = ?`, [ident, telephone || '§', ident]) : null
+  if (c) Object.assign(trace, { conducteur_id: c.id, nom: `${c.code} — ${[c.nom, c.prenom].filter(Boolean).join(' ')}` })
   const inscription = !c && telephone ? await Inscriptions.parTelephone(telephone) : null
   // Même compteur pour le code et le téléphone d'un conducteur ; second compteur par adresse contre l'essai de nombreux codes
   const cle = c ? `conducteur:${c.id}` : `conducteur:${ident}`
@@ -184,16 +223,27 @@ r.post('/connexion', route(async (req, res) => {
   const token = crypto.randomBytes(32).toString('base64url')
   const duree = b.rester === true ? 30 * 86400 : 12 * 3600
   await execute('DELETE FROM conducteurs_sessions WHERE expires_at < ?', [nowSeconds()])
-  await execute('INSERT INTO conducteurs_sessions (token_hash, conducteur_id, expires_at) VALUES (?, ?, ?)', [sha256(token), c.id, nowSeconds() + duree])
+  const connexionId = await Connexions.enregistrer(req, { ...trace, succes: true })
+  await execute('INSERT INTO conducteurs_sessions (token_hash, conducteur_id, expires_at, connexion_id) VALUES (?, ?, ?, ?)', [sha256(token), c.id, nowSeconds() + duree, connexionId])
   await execute('UPDATE conducteurs_acces SET derniere_connexion_le = ? WHERE conducteur_id = ?', [now(), c.id])
   await audit(req, qui(c), 'connexion', 'conducteurs', c.id)
   res.cookie(COOKIE, token, optionsCookie(req, duree * 1000))
-  return { ok: true }
-}))
+  return { ok: true, position: !!(await P.get('connexions_position')) }
+}
+
+/** Position de l'appareil, envoyée juste après la connexion si le conducteur l'accepte */
+r.post('/position', moi(async (req, res, c) => {
+  const s = await queryOne('SELECT connexion_id FROM conducteurs_sessions WHERE token_hash = ? AND conducteur_id = ?', [sha256(req.cookies[COOKIE]), c.id])
+  return Connexions.position(s?.connexion_id, req.body)
+}, { provisoire: true }))
 
 r.post('/deconnexion', route(async (req, res) => {
   const token = req.cookies?.[COOKIE]
-  if (token) await execute('DELETE FROM conducteurs_sessions WHERE token_hash = ?', [sha256(token)])
+  if (token) {
+    const s = await queryOne('SELECT connexion_id FROM conducteurs_sessions WHERE token_hash = ?', [sha256(token)])
+    await Connexions.terminer(s?.connexion_id, 'Déconnexion')
+    await execute('DELETE FROM conducteurs_sessions WHERE token_hash = ?', [sha256(token)])
+  }
   res.clearCookie(COOKIE, optionsCookie(req))
   return { ok: true }
 }))
@@ -203,6 +253,7 @@ r.post('/mot-de-passe', moi(async (req, res, c) => {
   const nouveau = lireNouveauMotDePasse(req.body?.nouveau, c)
   if (nouveau === String(req.body?.actuel)) throw regle('Choisissez un mot de passe différent de l’actuel.')
   await execute('UPDATE conducteurs_acces SET password_hash = ?, provisoire = 0 WHERE conducteur_id = ?', [await hashPassword(nouveau), c.id])
+  await Connexions.terminerSessions('conducteurs_sessions', 'conducteur_id', c.id, 'Mot de passe changé sur un autre appareil', sha256(req.cookies[COOKIE]))
   await execute('DELETE FROM conducteurs_sessions WHERE conducteur_id = ? AND token_hash <> ?', [c.id, sha256(req.cookies[COOKIE])])
   await audit(req, qui(c), 'mot_de_passe', 'conducteurs', c.id, 'Mot de passe modifié')
   return { ok: true }

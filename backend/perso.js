@@ -20,7 +20,7 @@ export const PAGES = {
   '/conducteurs/nouveau': ['Inscrire un conducteur'], '/clients': ['Clients'], '/ventes': ['Ventes'], '/commissions': ['Commissions'], '/paiements': ['Paiements'],
   '/alertes': ['Alertes'], '/rapports': ['Rapports'], '/comptes-rendus': ['Comptes-rendus'], '/historique': ['Historique'], '/audit': ["Journal d'audit"],
   '/odoo': ['Journal Odoo'], '/agences': ['Agences', true], '/utilisateurs': ['Utilisateurs', true], '/roles': ['Rôles et droits', true], '/parametres': ['Paramètres', true],
-  '/inscriptions': ['Inscriptions des conducteurs', true], '/acces-conducteurs': ['Logins des conducteurs', true],
+  '/inscriptions': ['Inscriptions des conducteurs', true], '/acces-conducteurs': ['Logins des conducteurs', true], '/connexions': ['Journal des connexions', true],
   '/mon-espace': ['Mon espace', true],
 }
 
@@ -216,6 +216,24 @@ export async function supprimerChamp(id) {
 
 // ---------------------------------------------------------------- valeurs saisies
 const champsActifs = async entite => (await tout()).champs.filter(c => c.entite === entite && c.actif)
+
+/**
+ * Import d'un fichier : les colonnes dont le titre est le libellé d'un champ ajouté deviennent ses valeurs.
+ * cellules : { titre de colonne (en minuscules) : texte }. Retourne { champId: valeur } pour controler().
+ */
+export async function depuisCsv(entite, cellules) {
+  const perso = {}
+  for (const c of await champsActifs(entite)) {
+    const brut = cellules[c.libelle.trim().toLowerCase()]
+    if (brut == null) continue
+    const v = String(brut).trim()
+    if (!v) { perso[c.id] = null; continue }
+    if (c.type === 'date') { const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); perso[c.id] = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : v.slice(0, 10) } else if (c.type === 'oui_non') perso[c.id] = /^(oui|o|1|vrai|yes|x)$/i.test(v) ? '1' : '0'
+    else if (c.type === 'choix_multiple') perso[c.id] = v.split(/\s*[,;|]\s*/).filter(Boolean)
+    else perso[c.id] = v
+  }
+  return perso
+}
 
 function normaliser(c, v) {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null

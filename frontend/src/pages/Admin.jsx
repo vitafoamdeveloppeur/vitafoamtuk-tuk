@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { api, post, put, del } from '../lib/api.js'
+import { api, post, put, del, exportUrl, telechargerCsv, docUrl, lireImage } from '../lib/api.js'
 import { ariary, dateFr, tel, nomComplet } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
   useApp, useCan, useApi, useAction, PageHead, Card, DataTable, Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, Select, Check,
-  DL, Stat, Icon, Info, Tabs, useDetail,
+  DL, Stat, Icon, Info, Tabs, useDetail, ConfirmModal, useFilters, Toolbar, SearchBox,
 } from '../components/ui.jsx'
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
 import Personnalisation from './Personnalisation.jsx'
+import ImportModal from '../components/Import.jsx'
 
 
 export default function Admin({ path, params }) {
@@ -45,7 +46,7 @@ function Agences() {
 }
 
 function FormAgence({ agence, onClose, onDone }) {
-  const { toast, reloadRef } = useApp()
+  const { toast, reloadRef, odoo } = useApp()
   const [v, setV] = useState({ ...agence, telephone: agence.telephone ? tel(agence.telephone) : '' })
   const [users, setUsers] = useState([])
   const [err, setErr] = useState(null)
@@ -71,10 +72,10 @@ function FormAgence({ agence, onClose, onDone }) {
         <Field champ="agences.adresse" label="Adresse" className="span-2"><Input value={v.adresse} onChange={x => set('adresse', x)} /></Field>
         <Field champ="agences.horaires" label="Horaires"><Input value={v.horaires} onChange={x => set('horaires', x)} placeholder="Lun-Sam 8h-18h" /></Field>
         <Field champ="agences.responsable_id" label="Responsable"><Select value={v.responsable_id ?? ''} onChange={x => set('responsable_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="—" /></Field>
-        <Field champ="agences.validateur_vente_id" label="Validateur des ventes hors Odoo" hint="Cette personne valide les achats déclarés sans document Odoo. Un super administrateur peut aussi les valider.">
+        <Field champ="agences.validateur_vente_id" label={odoo ? 'Validateur des ventes hors Odoo' : 'Validateur des ventes'} hint={`Cette personne valide les achats déclarés${odoo ? ' sans document Odoo' : ''}. Un super administrateur peut aussi les valider.`}>
           <Select value={v.validateur_vente_id ?? ''} onChange={x => set('validateur_vente_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="— aucun —" />
         </Field>
-        <Field champ="agences.odoo_nom" label="Nom dans Odoo" hint="Équipe ou entrepôt, facultatif"><Input value={v.odoo_nom} onChange={x => set('odoo_nom', x)} /></Field>
+        {odoo && <Field champ="agences.odoo_nom" label="Nom dans Odoo" hint="Équipe ou entrepôt, facultatif"><Input value={v.odoo_nom} onChange={x => set('odoo_nom', x)} /></Field>}
         <Field champ="agences.statut" label="Statut"><Select value={v.statut} onChange={x => set('statut', x)} options={{ active: 'Active', fermee: 'Fermée' }} /></Field>
         <ChampsAjoutes entite="agences" value={v.perso} onChange={x => set('perso', x)} />
       </div>
@@ -84,6 +85,7 @@ function FormAgence({ agence, onClose, onDone }) {
 
 function FicheAgence({ id }) {
   const can = useCan()
+  const { odoo } = useApp()
   const [edit, setEdit] = useState(false)
   const form = useFormulaire('agences')
   const detail = useDetail({ agence: id })
@@ -104,8 +106,8 @@ function FicheAgence({ id }) {
         <Stat label="CA encaissé (mois)" onClick={detail('ca')} value={ariary(i.ca)} />
       </div>
       <div className="grid-2">
-        <Card title="Informations"><DL items={[form.ligne('adresse', 'Adresse', a.adresse), form.ligne('telephone', 'Téléphone', tel(a.telephone)), form.ligne('horaires', 'Horaires', a.horaires), form.ligne('responsable_id', 'Responsable', a.responsable), form.ligne('validateur_vente_id', 'Validateur des ventes hors Odoo', a.validateur_vente || 'Non paramétré'), form.ligne('odoo_nom', 'Nom Odoo', a.odoo_nom), ...form.lignes(a.perso), ['Créée le', dateFr(a.created_at)]]} /></Card>
-        <Card title="Utilisateurs rattachés" pad={false}><DataTable rows={utilisateurs} empty="Aucun utilisateur rattaché." columns={[{ label: 'Nom', key: 'nom' }, { label: 'E-mail', key: 'email' }, { label: 'Rôle', key: 'role' }]} /></Card>
+        <Card title="Informations"><DL items={[form.ligne('adresse', 'Adresse', a.adresse), form.ligne('telephone', 'Téléphone', tel(a.telephone)), form.ligne('horaires', 'Horaires', a.horaires), form.ligne('responsable_id', 'Responsable', a.responsable), form.ligne('validateur_vente_id', odoo ? 'Validateur des ventes hors Odoo' : 'Validateur des ventes', a.validateur_vente || 'Non paramétré'), odoo && form.ligne('odoo_nom', 'Nom Odoo', a.odoo_nom), ...form.lignes(a.perso), ['Créée le', dateFr(a.created_at)]]} /></Card>
+        <Card title="Utilisateurs rattachés" pad={false}><DataTable rows={utilisateurs} empty="Aucun utilisateur rattaché." columns={[{ label: 'Nom', render: x => <>{x.nom}{!x.actif && <> <Badge tone="gris">Archivé</Badge></>}</> }, { label: 'E-mail', key: 'email' }, { label: 'Rôle', key: 'role' }]} /></Card>
       </div>
       <Card title="Meilleurs conducteurs du mois" pad={false}>
         <DataTable rows={top.map(t => ({ ...t, id: t.conducteur.id }))} onRow={r => navigate(`/conducteurs/${r.id}`)} empty="Aucune visite ce mois-ci." columns={[
@@ -118,27 +120,112 @@ function FicheAgence({ id }) {
 }
 
 // ---------------------------------------------------------------- utilisateurs
-function Utilisateurs() {
-  const { roles, agences } = useApp()
-  const can = useCan()
-  const [edit, setEdit] = useState(null)
-  const { data, error, loading, reload } = useApi('utilisateurs')
-  const libRole = Object.fromEntries(roles.map(r => [r.cle, r.libelle]))
+const ETATS_COMPTE = { actifs: 'Actifs', archives: 'Archivés', tous: 'Tous' }
+
+/** Mots de passe créés par un import : affichés une seule fois, à transmettre à chaque personne */
+function MotsDePasseCrees({ liste }) {
   return (
     <>
-      <PageHead title="Utilisateurs" subtitle="Personnes qui se connectent à l’application">
+      <Info tone="orange" icon="key">Mots de passe provisoires créés : notez-les ou téléchargez la liste maintenant, ils ne seront plus affichés. Chaque personne le changera à sa première connexion.</Info>
+      <DataTable rowKey="email" rows={liste} columns={[{ label: 'Nom', key: 'nom' }, { label: 'E-mail', key: 'email' }, { label: 'Mot de passe provisoire', render: x => <b className="mdp-provisoire">{x.motDePasse}</b> }]} />
+      <div className="form-actions"><Button variant="ghost" icon="download" onClick={() => telechargerCsv('mots_de_passe_provisoires.csv', [['Nom', 'E-mail', 'Mot de passe provisoire'], ...liste.map(x => [x.nom, x.email, x.motDePasse])])}>Télécharger la liste</Button></div>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- niveaux d'accès par page (à la manière d'Odoo)
+/** Niveau d'un module selon les droits cochés : aucun, lecture, complet ou personnalisé */
+export function niveauModule(droits, module, actions) {
+  const pris = actions.filter(a => droits.includes(`${module}.${a}`))
+  if (!pris.length) return 'aucun'
+  if (pris.length === actions.length) return 'complet'
+  if (pris.length === 1 && pris[0] === 'lire') return 'lecture'
+  return 'perso'
+}
+export const NIVEAUX_ACCES = { aucun: 'Aucun accès', lecture: 'Lecture seule', complet: 'Tous les droits', perso: 'Personnalisé' }
+const TON_NIVEAU = { aucun: 'gris', lecture: 'bleu', complet: 'vert', perso: 'orange' }
+
+/** Droits d'un rôle, page par page (lecture seule) : fiche utilisateur */
+function ResumeDroits({ droits, superAdmin }) {
+  const { ref } = useApp()
+  if (superAdmin) return <Info icon="shield-lock">Super administrateur : tous les droits sur toutes les pages et toutes les agences.</Info>
+  const lignes = Object.entries(ref.MODULES).map(([m, [libelle, actions]]) => ({ m, libelle, actions, n: niveauModule(droits, m, actions) })).filter(x => x.n !== 'aucun')
+  if (!lignes.length) return <Info tone="orange">Ce rôle n’ouvre aucune page.</Info>
+  return (
+    <div className="chips">{lignes.map(x => (
+      <span key={x.m} className={`badge badge-${TON_NIVEAU[x.n]}`} title={x.actions.filter(a => droits.includes(`${x.m}.${a}`)).map(a => ref.ACTIONS[a]).join(', ')}>
+        {x.libelle} : {x.n === 'perso' ? x.actions.filter(a => droits.includes(`${x.m}.${a}`)).map(a => ref.ACTIONS[a].toLowerCase()).join(', ') : NIVEAUX_ACCES[x.n].toLowerCase()}
+      </span>
+    ))}</div>
+  )
+}
+
+function Utilisateurs() {
+  const { roles, agences, user } = useApp()
+  const can = useCan()
+  const [edit, setEdit] = useState(null)
+  const [action, setAction] = useState(null)
+  const [importer, setImporter] = useState(false)
+  const [f, set] = useFilters({ etat: 'actifs' })
+  const { data, error, loading, reload } = useApi('utilisateurs')
+  const libRole = Object.fromEntries(roles.map(r => [r.cle, r.libelle]))
+  const q = (f.q || '').trim().toLowerCase()
+  const lignes = (data || []).filter(u => (f.etat === 'tous' || (f.etat === 'archives' ? !u.actif : u.actif)) && (!f.role || u.role === f.role) && (!q || `${u.nom} ${u.email}`.toLowerCase().includes(q)))
+  const nbArchives = (data || []).filter(u => !u.actif).length
+  // Ni son propre compte, ni le compte initial ; un super administrateur ne se gère que par un autre super administrateur
+  const gerable = u => can('utilisateurs.modifier') && u.id !== user.id && !u.protege && (u.role !== 'super-admin' || user.role === 'super-admin')
+  const ACTIONS = {
+    archiver: ['Archiver', 'archive', false, u => `${u.nom} ne pourra plus se connecter. Son compte et son historique sont gardés : vous pourrez le réactiver.`],
+    activer: ['Réactiver', 'restart_alt', false, u => `${u.nom} pourra de nouveau se connecter avec son e-mail et son mot de passe.`],
+    supprimer: ['Supprimer', 'delete', true, u => `Le compte de ${u.nom} (${u.email}) sera supprimé : il disparaît des listes et l’e-mail peut servir à un nouveau compte. Son nom reste dans l’historique (fiches saisies, paiements, validations). Cette action est définitive.`],
+  }
+  return (
+    <>
+      <PageHead title="Utilisateurs" subtitle="Personnes qui se connectent à l’application : créer, modifier, archiver, réactiver ou supprimer">
+        {can('utilisateurs.exporter') && <a className="btn btn-ghost" href={exportUrl('utilisateurs', {})}><Icon name="download" size={18} /> Exporter (Excel CSV)</a>}
+        {can('utilisateurs.importer') && <Button variant="ghost" icon="upload" onClick={() => setImporter(true)}>Importer</Button>}
         {can('utilisateurs.creer') && <Button icon="person_add" onClick={() => setEdit({ role: 'commercial', portee: 'agences', actif: true, agences: [] })}>Nouvel utilisateur</Button>}
       </PageHead>
+      <Toolbar>
+        <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Nom ou e-mail" />
+        <Select value={f.role} onChange={v => set('role', v)} options={roles.map(r => ({ value: r.cle, label: r.libelle }))} placeholder="Tous les rôles" />
+        <div className="segments">{Object.entries(ETATS_COMPTE).map(([k, l]) => <button key={k} type="button" className={f.etat === k ? 'on' : ''} onClick={() => set('etat', k)}>{l}{k === 'archives' && nbArchives ? ` (${nbArchives})` : ''}</button>)}</div>
+      </Toolbar>
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
-        {loading && !data ? <Loading /> : <DataTable rows={data} onRow={can('utilisateurs.modifier') ? u => setEdit(u) : null} columns={[
+        {loading && !data ? <Loading /> : <DataTable rows={lignes} empty={f.etat === 'archives' ? 'Aucun compte archivé.' : 'Aucun utilisateur.'} onRow={can('utilisateurs.modifier') ? u => setEdit(u) : null} columns={[
           { label: 'Nom', render: u => <><b>{u.nom}</b><div className="muted small">{u.email}</div></> }, { label: 'Rôle', render: u => libRole[u.role] || u.role },
           { label: 'Agences', render: u => (u.portee === 'toutes' || u.role === 'super-admin' ? 'Toutes' : agences.filter(a => u.agences.includes(a.id)).map(a => a.code).join(', ') || '—') },
           { label: 'Dernière connexion', render: u => dateFr(u.derniereConnexion) },
-          { label: 'Statut', render: u => <>{u.actif ? <Badge statut="actif">Actif</Badge> : <Badge statut="inactif">Désactivé</Badge>}{u.motDePasseProvisoire ? <Badge tone="orange">Mot de passe provisoire</Badge> : null}</> },
-        ]} />}
+          { label: 'Statut', render: u => <>{u.actif ? <Badge statut="actif">Actif</Badge> : <Badge tone="gris">Archivé</Badge>}{u.motDePasseProvisoire ? <Badge tone="orange">Mot de passe provisoire</Badge> : null}</> },
+          can('utilisateurs.modifier') && { label: '', render: u => (gerable(u) ? (
+            <div className="row-actions">
+              {u.actif ? <Button variant="ghost" icon="archive" onClick={() => setAction(['archiver', u])}>Archiver</Button>
+                : <Button variant="ghost" icon="restart_alt" onClick={() => setAction(['activer', u])}>Réactiver</Button>}
+              <Button variant="ghost" icon="delete" title="Supprimer le compte" onClick={() => setAction(['supprimer', u])} />
+            </div>
+          ) : u.id === user.id ? <span className="muted small">Votre compte</span> : u.protege ? <span className="muted small">Compte initial</span> : null) },
+        ].filter(Boolean)} />}
       </Card>
       {edit && <FormUtilisateur u={edit} onClose={() => setEdit(null)} onDone={reload} />}
+      {importer && <ImportModal titre="Importer des utilisateurs" url="utilisateurs/import" nomModele="modele_utilisateurs.csv" onClose={() => setImporter(false)} onDone={reload}
+        modele={[['Nom', 'E-mail', 'Téléphone', 'Code rôle', 'Agences', 'Portée', 'Statut', 'Mot de passe'], ['Rakoto Jean', 'jean.rakoto@vitafoam.mg', '034 12 345 67', 'commercial', agences.slice(0, 2).map(a => a.code).join(', '), 'Ses agences', 'Actif', '']]}
+        colonnes={[['E-mail', 'obligatoire ; un e-mail déjà connu met à jour le compte, sinon le compte est créé'], ['Nom', 'obligatoire pour un nouveau compte'],
+          ['Code rôle (ou Rôle)', `${roles.map(r => r.cle).join(', ')}`], ['Agences', 'codes séparés par des virgules (ex. TNR, MJN)'], ['Portée', '« Ses agences » ou « Toutes les agences »'],
+          ['Statut', '« Actif » ou « Archivé »'], ['Mot de passe', 'facultatif (10 caractères minimum) ; vide pour un nouveau compte : il est créé automatiquement'], ['Téléphone', 'facultatif']]}
+        note="Astuce : exportez la liste, corrigez-la dans Excel, puis réimportez-la. Une colonne absente ou vide ne change rien au compte existant."
+        resultat={r => `${r.creer} compte(s) créé(s), ${r.modifier} mis à jour.`}
+        apres={r => (r.motsDePasse?.length ? <MotsDePasseCrees liste={r.motsDePasse} /> : null)} />}
+      {action && (() => {
+        const [cle, u] = action
+        const [libelle, icone, danger, texte] = ACTIONS[cle]
+        return (
+          <ConfirmModal title={`${libelle} ${u.nom} ?`} confirm={libelle} danger={danger} onClose={() => setAction(null)}
+            onConfirm={async () => { if (cle === 'supprimer') await del(`utilisateurs/${u.id}`); else await post(`utilisateurs/${u.id}/${cle}`); reload() }}>
+            <p><Icon name={icone} /> {texte(u)}</p>
+          </ConfirmModal>
+        )
+      })()}
     </>
   )
 }
@@ -172,56 +259,112 @@ function FormUtilisateur({ u, onClose, onDone }) {
         </Field>
         <Field label="Portée des données"><Select value={v.portee} onChange={x => set('portee', x)} options={{ agences: 'Ses agences', toutes: 'Toutes les agences' }} /></Field>
         {!toutes && <Field groupe label="Agences" className="span-2"><div className="chips">{agences.map(a => <button type="button" key={a.id} className={`chip${v.agences.includes(a.id) ? ' on' : ''}`} onClick={() => set('agences', v.agences.includes(a.id) ? v.agences.filter(x => x !== a.id) : [...v.agences, a.id])}>{a.nom}</button>)}</div></Field>}
-        <div className="span-2"><Check checked={v.actif} onChange={x => set('actif', x)} label="Compte actif" /></div>
+        <Field groupe label="Droits d’accès donnés par le rôle" className="span-2" hint="Les droits se règlent par rôle, dans Réglages › Rôles et droits.">
+          <ResumeDroits droits={roles.find(r => r.cle === v.role)?.droits || []} superAdmin={v.role === 'super-admin'} />
+        </Field>
       </div>
     </Modal>
   )
 }
 
-// ---------------------------------------------------------------- rôles et droits
+// ---------------------------------------------------------------- rôles et droits (à la manière d'Odoo)
+const slug = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+
 function Roles() {
   const can = useCan()
-  const { toast, reloadRef } = useApp()
+  const { toast, reloadRef, ref } = useApp()
   const { data, error, loading, reload } = useApi('roles')
   const [sel, setSel] = useState(null)
   const [droits, setDroits] = useState([])
+  const [onglet, setOnglet] = useState('droits')
+  const [ouverts, setOuverts] = useState({})
   const [nouveau, setNouveau] = useState(null)
+  const [supprimer, setSupprimer] = useState(false)
+  const [busy, run] = useAction()
   useEffect(() => { if (data && !sel) { const r = data.roles.find(x => x.cle !== 'super-admin') || data.roles[0]; setSel(r.cle); setDroits(r.droits) } }, [data, sel])
   if (loading && !data) return <Loading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
   const role = data.roles.find(r => r.cle === sel)
-  const modifiable = can('roles.modifier') && sel !== 'super-admin'
-  const save = async () => { try { await put(`roles/${sel}`, { libelle: role.libelle, droits, portee_defaut: role.portee_defaut }); toast('Droits enregistrés.'); reload() } catch (e) { toast(e.message, 'erreur') } }
-  const creer = async () => { try { await post('roles', { ...nouveau, droits: [] }); toast('Rôle créé.'); setNouveau(null); reloadRef(); reload() } catch (e) { toast(e.message, 'erreur') } }
+  if (!role) return <Loading />
+  const superAdmin = sel === 'super-admin'
+  const modifiable = can('roles.modifier') && !superAdmin
+  const tri = l => JSON.stringify([...l].sort())
+  const modifie = tri(droits) !== tri(role.droits)
+  const choisir = c => { setSel(c); setDroits(data.roles.find(r => r.cle === c).droits); setOuverts({}); setOnglet('droits') }
+  const setNiveau = (m, actions, n) => {
+    const sans = droits.filter(d => !d.startsWith(`${m}.`))
+    if (n === 'perso') { setOuverts(o => ({ ...o, [m]: true })); return }
+    setOuverts(o => ({ ...o, [m]: false }))
+    setDroits(n === 'aucun' ? sans : n === 'lecture' ? [...sans, `${m}.lire`] : [...sans, ...actions.map(a => `${m}.${a}`)])
+  }
+  const save = () => run('s', () => put(`roles/${sel}`, { libelle: role.libelle, droits, portee_defaut: role.portee_defaut }), `Droits de « ${role.libelle} » enregistrés.`, () => { reload(); reloadRef() })
+  const creer = () => run('n', () => post('roles', { cle: nouveau.cle || slug(nouveau.libelle), libelle: nouveau.libelle, droits: data.roles.find(r => r.cle === nouveau.copie)?.droits || [] }),
+    'Rôle créé.', () => { setSel(nouveau.cle || slug(nouveau.libelle)); setDroits(data.roles.find(r => r.cle === nouveau.copie)?.droits || []); setOuverts({}); setOnglet('droits'); setNouveau(null); reloadRef(); reload() })
   return (
     <>
-      <PageHead title="Rôles et droits" subtitle="Ce que chaque rôle peut voir et faire">
-        {can('roles.modifier') && <Button variant="ghost" icon="add" onClick={() => setNouveau({ cle: '', libelle: '' })}>Nouveau rôle</Button>}
+      <PageHead title="Rôles et droits" subtitle="Chaque rôle donne un niveau d’accès page par page. Chaque utilisateur reçoit un rôle et ses agences.">
+        {can('roles.modifier') && <Button variant="ghost" icon="add" onClick={() => setNouveau({ cle: '', libelle: '', copie: '' })}>Nouveau rôle</Button>}
       </PageHead>
-      <Tabs value={sel} onChange={c => { setSel(c); setDroits(data.roles.find(r => r.cle === c).droits) }} tabs={data.roles.map(r => ({ id: r.cle, label: r.libelle }))} />
-      {sel === 'super-admin' && <Info>Le super administrateur a toujours tous les droits.</Info>}
-      <Card pad={false}>
-        <div className="table-wrap">
-          <table className="table matrice">
-            <thead><tr><th>Page</th>{Object.entries(data.actions).map(([a, l]) => <th key={a} className="center">{l}</th>)}</tr></thead>
-            <tbody>
-              {Object.entries(data.modules).map(([m, [libelle, actions]]) => (
-                <tr key={m}><td>{libelle}</td>{Object.keys(data.actions).map(a => {
-                  const d = `${m}.${a}`
-                  return <td key={a} className="center">{actions.includes(a) && <input type="checkbox" disabled={!modifiable} checked={sel === 'super-admin' || droits.includes(d)} onChange={e => setDroits(e.target.checked ? [...droits, d] : droits.filter(x => x !== d))} />}</td>
-                })}</tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="roles-grille">
+        <div className="roles-liste" role="tablist">
+          {data.roles.map(r => (
+            <button key={r.cle} type="button" role="tab" aria-selected={sel === r.cle} className={sel === r.cle ? 'on' : ''} onClick={() => choisir(r.cle)}>
+              <span>{r.libelle}</span><Badge tone="gris">{r.membres.length}</Badge>
+            </button>
+          ))}
         </div>
-      </Card>
-      {modifiable && <div className="form-actions"><Button icon="save" onClick={save}>Enregistrer les droits de « {role?.libelle} »</Button></div>}
+        <Card title={role.libelle} pad={false} actions={can('roles.modifier') && <div className="row-actions">
+          <Button variant="ghost" icon="copy" onClick={() => setNouveau({ cle: '', libelle: `${role.libelle} (copie)`, copie: role.cle })}>Copier</Button>
+          {!role.systeme && <Button variant="ghost" icon="delete" title="Supprimer ce rôle" onClick={() => setSupprimer(true)} />}
+        </div>}>
+          <div className="card-body"><Tabs value={onglet} onChange={setOnglet} tabs={[{ id: 'droits', label: 'Droits d’accès' }, { id: 'membres', label: 'Utilisateurs', count: role.membres.length }]} /></div>
+          {onglet === 'droits' && (
+            <>
+              {superAdmin && <div className="card-body"><Info icon="shield-lock">Le super administrateur a toujours tous les droits, sur toutes les agences.</Info></div>}
+              <div className="droits-niveaux">
+                {Object.entries(data.modules).map(([m, [libelle, actions]]) => {
+                  const d = superAdmin ? actions.map(a => `${m}.${a}`) : droits
+                  const n = niveauModule(d, m, actions)
+                  const perso = !superAdmin && (n === 'perso' || ouverts[m])
+                  return (
+                    <div key={m} className="droit-ligne">
+                      <div><b>{libelle}</b><div className="droit-detail">{actions.map(a => ref.ACTIONS[a]).join(' · ')}</div></div>
+                      <Select value={perso ? 'perso' : n} disabled={!modifiable} onChange={x => setNiveau(m, actions, x)}
+                        options={Object.fromEntries(Object.entries(NIVEAUX_ACCES).filter(([k]) => k !== 'lecture' || actions.includes('lire')))} />
+                      {perso && <div className="droit-actions">{actions.map(a => {
+                        const cle = `${m}.${a}`
+                        return <label key={a}><input type="checkbox" disabled={!modifiable} checked={droits.includes(cle)} onChange={e => setDroits(e.target.checked ? [...droits, cle] : droits.filter(x => x !== cle))} />{ref.ACTIONS[a]}</label>
+                      })}</div>}
+                    </div>
+                  )
+                })}
+              </div>
+              {modifiable && <div className="card-body form-actions">
+                {modifie && <Button variant="ghost" onClick={() => { setDroits(role.droits); setOuverts({}) }}>Annuler les changements</Button>}
+                <Button icon="save" busy={busy === 's'} disabled={!modifie} onClick={save}>Enregistrer les droits de « {role.libelle} »</Button>
+              </div>}
+            </>
+          )}
+          {onglet === 'membres' && (
+            <DataTable rows={role.membres} empty="Aucun utilisateur n’a ce rôle." onRow={can('utilisateurs.lire') ? m => navigate(`/utilisateurs?q=${encodeURIComponent(m.email)}&etat=tous`) : null} columns={[
+              { label: 'Nom', render: m => <><b>{m.nom}</b><div className="muted small">{m.email}</div></> },
+              { label: 'Dernière connexion', render: m => dateFr(m.derniere_connexion_le) },
+              { label: 'Statut', render: m => (m.actif ? <Badge statut="actif">Actif</Badge> : <Badge tone="gris">Archivé</Badge>) },
+            ]} />
+          )}
+        </Card>
+      </div>
       {nouveau && (
-        <Modal title="Nouveau rôle" onClose={() => setNouveau(null)} footer={<><Button variant="ghost" onClick={() => setNouveau(null)}>Annuler</Button><Button onClick={creer}>Créer</Button></>}>
-          <Field label="Code" required hint="Lettres minuscules et tirets, ex. superviseur"><Input value={nouveau.cle} onChange={x => setNouveau({ ...nouveau, cle: x })} /></Field>
-          <Field label="Libellé" required><Input value={nouveau.libelle} onChange={x => setNouveau({ ...nouveau, libelle: x })} /></Field>
+        <Modal title="Nouveau rôle" onClose={() => setNouveau(null)} footer={<><Button variant="ghost" onClick={() => setNouveau(null)}>Annuler</Button><Button busy={busy === 'n'} disabled={!nouveau.libelle.trim()} onClick={creer}>Créer</Button></>}>
+          <Field label="Nom du rôle" required><Input value={nouveau.libelle} onChange={x => setNouveau({ ...nouveau, libelle: x })} placeholder="ex. Superviseur" /></Field>
+          <Field label="Code" hint={`Facultatif : ${slug(nouveau.libelle) || 'superviseur'} par défaut`}><Input value={nouveau.cle} onChange={x => setNouveau({ ...nouveau, cle: slug(x) })} /></Field>
+          <Field label="Partir des droits de"><Select value={nouveau.copie} onChange={x => setNouveau({ ...nouveau, copie: x })} options={data.roles.filter(r => r.cle !== 'super-admin').map(r => ({ value: r.cle, label: r.libelle }))} placeholder="— aucun droit —" /></Field>
         </Modal>
       )}
+      {supprimer && <ConfirmModal title={`Supprimer le rôle « ${role.libelle} » ?`} confirm="Supprimer" danger onClose={() => setSupprimer(false)}
+        onConfirm={async () => { await del(`roles/${role.cle}`); toast('Rôle supprimé.'); reloadRef(); setSel(null); reload() }}>
+        <p>{role.membres.length ? `${role.membres.length} utilisateur(s) ont ce rôle : donnez-leur d’abord un autre rôle.` : 'Aucun utilisateur n’a ce rôle. Il sera supprimé.'}</p>
+      </ConfirmModal>}
     </>
   )
 }
@@ -230,7 +373,7 @@ function Roles() {
 const GROUPES = { regles: 'Règles de rémunération', alertes: 'Seuils d’alerte', odoo: 'Connexion Odoo', general: 'Général' }
 
 function Parametres() {
-  const { ref, toast, reloadRef } = useApp()
+  const { ref, toast, reloadRef, odoo } = useApp()
   const can = useCan()
   const modif = can('parametres.modifier')
   const [onglet, setOnglet] = useState(() => new URLSearchParams(window.location.search).get('onglet') || 'regles')
@@ -260,14 +403,16 @@ function Parametres() {
   }
   return (
     <>
-      <PageHead title="Paramètres et barème" subtitle="Règles de rémunération, alertes, Odoo et e-mails" />
-      <Tabs value={onglet} onChange={setOnglet} tabs={[...Object.entries(GROUPES).map(([id, label]) => ({ id, label })), { id: 'bareme', label: 'Barème' }, { id: 'produits', label: 'Produits' }, { id: 'emails', label: 'E-mails' }]} />
+      <PageHead title="Paramètres et barème" subtitle={`Règles de rémunération, alertes, ${odoo ? 'Odoo' : 'connexion Odoo (désactivée)'} et e-mails`} />
+      <Tabs value={onglet} onChange={setOnglet} tabs={[...Object.entries(GROUPES).map(([id, label]) => ({ id, label })), { id: 'bareme', label: 'Barème' }, odoo && { id: 'produits', label: 'Produits' }, { id: 'documents', label: 'Documents' }, { id: 'emails', label: 'E-mails' }].filter(Boolean)} />
+      {onglet === 'documents' && <ReglagesDocuments modif={modif} />}
       {GROUPES[onglet] && (
         <Card title={GROUPES[onglet]}>
-          <div className="form-grid">{data.parametres.filter(p => p.groupe === onglet).map(champ)}</div>
-          {onglet === 'odoo' && <Info>L’application crée chaque nouveau client comme contact Odoo (avec code conducteur, type, agence, n° de fiche) et récupère devis, commandes et factures. Utilisez un utilisateur technique Odoo et sa clé API (Préférences › Sécurité du compte › Nouvelle clé API).</Info>}
+          <div className="form-grid">{data.parametres.filter(p => p.groupe === onglet && (onglet !== 'odoo' || p.cle === 'odoo_utilise' || vals.odoo_utilise)).map(champ)}</div>
+          {onglet === 'odoo' && !vals.odoo_utilise && <Info icon="cloud-slash">Odoo n’est pas utilisé : aucune synchronisation, aucun envoi de client, et les boutons, colonnes et menus Odoo sont cachés. Les achats se déclarent et se valident dans l’application. Les réglages de connexion déjà saisis sont gardés.</Info>}
+          {onglet === 'odoo' && vals.odoo_utilise && <Info>L’application crée chaque nouveau client comme contact Odoo (avec code conducteur, type, agence, n° de fiche) et récupère devis, commandes et factures. Utilisez un utilisateur technique Odoo et sa clé API (Préférences › Sécurité du compte › Nouvelle clé API).</Info>}
           {modif && <div className="form-actions">
-            {onglet === 'odoo' && <>
+            {onglet === 'odoo' && odoo && vals.odoo_utilise && <>
               <Button variant="ghost" icon="lan" busy={busy === 't'} onClick={() => run('t', () => post('odoo/tester'), r => `Connexion réussie : Odoo ${r.version}, utilisateur #${r.uid}.`)}>Tester la connexion</Button>
               <Button variant="ghost" icon="playlist_add" busy={busy === 'c'} onClick={() => run('c', () => post('odoo/champs'), r => (r.crees.length ? `Champs créés : ${r.crees.join(', ')}` : 'Champs déjà présents dans Odoo.'))}>Créer les champs dans Odoo</Button>
             </>}
@@ -288,7 +433,7 @@ function Parametres() {
           </div>
         </Card>
       )}
-      {onglet === 'produits' && (
+      {onglet === 'produits' && odoo && (
         <Card title="Produits classés par niveau (correspondance Odoo)" actions={modif && <Button icon="add" onClick={() => setProduit({ niveau: 'entree_gamme', actif: true })}>Ajouter</Button>} pad={false}>
           <DataTable rows={data.produits} empty="Aucun produit classé : toute facture avec produit non reconnu compte comme « entrée de gamme »." onRow={modif ? p => setProduit({ ...p, actif: !!p.actif }) : null} columns={[
             { label: 'Produit', key: 'nom' }, { label: 'Référence Odoo', render: p => p.reference || '—' }, { label: 'Id produit', render: p => p.odoo_produit_id || '—' },
@@ -314,6 +459,65 @@ function Parametres() {
           <Field label="Texte" hint={`Variables : ${modele.variables}`}><Textarea rows={8} value={modele.corps} onChange={x => setModele({ ...modele, corps: x })} /></Field>
         </Modal>
       )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- documents : signatures, pied de page, modèles
+function ReglagesDocuments({ modif }) {
+  const { data, error, loading, reload } = useApi('documents-modeles')
+  const [v, setV] = useState(null)
+  const [busy, run] = useAction()
+  const [err, setErr] = useState(null)
+  useEffect(() => { if (data) setV({ pied: data.pied, docs: data.documents }) }, [data])
+  if (loading && !v) return <Loading />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  if (!v) return null
+  const majDoc = (cle, f) => setV(o => ({ ...o, docs: o.docs.map(d => (d.cle === cle ? { ...d, signatures: f(d.signatures) } : d)) }))
+  const setSig = (cle, i, patch) => majDoc(cle, l => l.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+  const image = async (cle, i, file) => {
+    if (!file) return
+    try { const url = await lireImage(file, 600); setSig(cle, i, { nouvelle_image: url, apercu: url, image: null }) } catch (e) { setErr(e) }
+  }
+  const save = () => run('d', () => put('documents-modeles', {
+    pied: v.pied,
+    signatures: Object.fromEntries(v.docs.filter(d => !d.sansSignature).map(d => [d.cle, d.signatures.map(({ libelle, nom, image: img, nouvelle_image: nv }) => ({ libelle, nom, image: img, nouvelle_image: nv }))])),
+  }), 'Documents enregistrés.', reload)
+  return (
+    <>
+      <ErrorBox error={err} />
+      <Info icon="printer">Chaque document imprimé (reçus, charte, fiche papier, compte-rendu, carte) reprend ces signatures et ce pied de page. Enregistrez, puis ouvrez l’aperçu pour vérifier.
+        {' '}<a className="btn btn-ghost" href={docUrl('modeles/tous')} target="_blank" rel="noreferrer"><Icon name="print" size={18} /> Imprimer tous les modèles</a></Info>
+      <Card title="Pied de page de tous les documents">
+        <Field label="Texte imprimé en bas de chaque document" hint="ex. adresse du siège, NIF, STAT, téléphone. Laissez vide pour ne rien imprimer.">
+          <Textarea rows={3} value={v.pied} disabled={!modif} maxLength={400} onChange={x => setV({ ...v, pied: x })} />
+        </Field>
+      </Card>
+      {v.docs.map(d => (
+        <Card key={d.cle} title={d.libelle} actions={<a className="btn btn-ghost" href={docUrl(`modeles/${d.cle}`)} target="_blank" rel="noreferrer"><Icon name="visibility" size={18} /> Aperçu</a>}>
+          {d.note && <p className="muted small">{d.note}</p>}
+          {!d.sansSignature && (
+            <>
+              {!d.signatures.length && <p className="muted">Aucune case de signature.</p>}
+              {d.signatures.map((x, i) => (
+                <div key={i} className="signature-ligne">
+                  <Field label="Titre de la case" hint={i === 0 ? '{agence} : nom de l’agence' : null}><Input value={x.libelle} disabled={!modif} maxLength={80} onChange={t => setSig(d.cle, i, { libelle: t })} placeholder="ex. Le caissier" /></Field>
+                  <Field label="Nom imprimé sous la case"><Input value={x.nom || ''} disabled={!modif} maxLength={120} onChange={t => setSig(d.cle, i, { nom: t })} placeholder="ex. Jean Rakoto, Responsable" /></Field>
+                  {modif && <Button variant="ghost" icon="delete" title="Retirer cette case" onClick={() => majDoc(d.cle, l => l.filter((_, j) => j !== i))} />}
+                  <div className="signature-image">
+                    {x.apercu ? <img src={x.apercu} alt="" /> : <span className="muted small">Pas d’image : la case reste vide pour signer à la main.</span>}
+                    {modif && <label className="btn btn-ghost"><Icon name="file-earmark-arrow-up" size={18} /><span>{x.apercu ? 'Changer l’image' : 'Ajouter une signature ou un cachet'}</span>
+                      <input type="file" accept="image/png,image/jpeg" hidden onChange={e => image(d.cle, i, e.target.files?.[0])} /></label>}
+                    {modif && x.apercu && <Button variant="ghost" onClick={() => setSig(d.cle, i, { image: null, nouvelle_image: null, apercu: null })}>Retirer l’image</Button>}
+                  </div>
+                </div>
+              ))}
+              {modif && d.signatures.length < 4 && <Button variant="ghost" icon="add" onClick={() => majDoc(d.cle, l => [...l, { libelle: '', nom: '' }])}>Ajouter une case de signature</Button>}
+            </>
+          )}
+        </Card>
+      ))}
+      {modif && <div className="form-actions"><Button icon="save" busy={busy === 'd'} onClick={save}>Enregistrer les documents</Button></div>}
     </>
   )
 }

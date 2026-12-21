@@ -33,13 +33,13 @@ app.use(helmet({
     useDefaults: false,
     directives: {
       defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:', 'blob:'], styleSrc: ["'self'", "'unsafe-inline'"], scriptSrc: ["'self'"],
-      connectSrc: ["'self'"], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"],
+      connectSrc: ["'self'"], frameSrc: ['https://www.openstreetmap.org'], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"],
     },
   },
   crossOriginEmbedderPolicy: false,
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 }))
-app.use((req, res, next) => { res.set('permissions-policy', 'camera=(self), geolocation=(), microphone=()'); next() })
+app.use((req, res, next) => { res.set('permissions-policy', 'camera=(self), geolocation=(self), microphone=()'); next() })
 // Photos des conducteurs (4 Mo) et signatures envoyées en base64 : corps JSON limité à 8 Mo
 app.use(express.json({ limit: '8mb' }))
 app.use(cookieParser())

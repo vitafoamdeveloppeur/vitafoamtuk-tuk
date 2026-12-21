@@ -15,6 +15,7 @@ export const DEFAUTS = {
   alerte_taux_min: [5, 'decimal', 'alertes', 'Alerte si le taux de transformation est inférieur à (%)'],
   alerte_taux_jours: [30, 'entier', 'alertes', 'Période de calcul du taux de transformation (jours)'],
   alerte_taux_min_visites: [10, 'entier', 'alertes', "Nombre minimum de visites sur la période avant d'alerter"],
+  odoo_utilise: [true, 'booleen', 'odoo', 'Utiliser Odoo (décochez pour arrêter la synchronisation et cacher tous les boutons et menus Odoo)'],
   odoo_url: ['', 'texte', 'odoo', 'Adresse Odoo (ex. https://odoo.entreprise.mg)'],
   odoo_base: ['', 'texte', 'odoo', 'Base de données Odoo'],
   odoo_utilisateur: ['', 'texte', 'odoo', 'Utilisateur technique Odoo (identifiant)'],
@@ -26,6 +27,7 @@ export const DEFAUTS = {
   espace_conducteur_actif: [true, 'booleen', 'general', 'Espace conducteur ouvert (consultation, profil, demande de paiement)'],
   inscription_ouverte: [true, 'booleen', 'interne', 'Les conducteurs peuvent demander leur inscription'],
   inscription_validateurs: ['', 'texte', 'interne', 'Utilisateurs qui approuvent les inscriptions, en plus des super administrateurs'],
+  connexions_position: [true, 'booleen', 'general', 'Demander la position de l’appareil à chaque connexion (carte du journal des connexions)'],
   emails_direction: ['', 'texte', 'general', 'Adresses e-mail supplémentaires pour le compte-rendu (séparées par des virgules)'],
 }
 

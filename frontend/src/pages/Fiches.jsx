@@ -75,7 +75,7 @@ export function Controles({ controles }) {
 function DetailFiche({ id }) {
   const form = useFormulaire('fiches')
   const formClient = useFormulaire('clients')
-  const { ref, odooUrl } = useApp()
+  const { ref, odooUrl, odoo } = useApp()
   const can = useCan()
   const [busy, run] = useAction()
   const [rejet, setRejet] = useState(false)
@@ -114,7 +114,7 @@ function DetailFiche({ id }) {
       </div>
       <Card title="Ventes rattachées" pad={false}>
         <DataTable rows={ventes} empty="Aucun devis, commande ou facture pour l’instant." columns={[
-          { label: 'Document', render: v => v.manuelle ? <>{v.reference}<div className="muted small">Achat hors Odoo</div></> : <>{odooUrl ? <a href={`${odooUrl}/web#id=${v.odoo_id}&model=${v.odoo_modele}&view_type=form`} target="_blank" rel="noreferrer">{v.reference}</a> : v.reference}<div className="muted small">{ref.TYPES_VENTE[v.type]}</div></> },
+          { label: 'Document', render: v => v.manuelle ? <>{v.reference}<div className="muted small">{odoo ? 'Achat hors Odoo' : 'Achat déclaré'}</div></> : <>{odooUrl ? <a href={`${odooUrl}/web#id=${v.odoo_id}&model=${v.odoo_modele}&view_type=form`} target="_blank" rel="noreferrer">{v.reference}</a> : v.reference}<div className="muted small">{ref.TYPES_VENTE[v.type]}</div></> },
           { label: 'Date', render: v => dateFr(v.date_document, false) }, { label: 'État', render: v => <Badge statut={v.encaissee ? 'paid' : v.etat}>{v.etat_libelle}</Badge> },
           { label: 'Niveau', render: v => ref.NIVEAUX[v.niveau] || '—' }, { label: 'Montant', num: true, render: v => ariary(v.montant_total) },
         ]} />

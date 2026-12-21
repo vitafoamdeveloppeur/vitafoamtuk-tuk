@@ -114,7 +114,7 @@ function Paiements() {
           ].filter(Boolean)} />
         )}
       </Card>
-      {can('paiements.payer') && <Info>Le paiement se fait depuis la fiche du conducteur : signature à l’écran pour les espèces, référence de transaction pour le Mobile Money. Le reçu est imprimable aussitôt.</Info>}
+      {can('paiements.payer') && <Info>Le paiement se fait depuis la fiche du conducteur : en espèces sans signature, ou en Mobile Money avec la référence de la transaction. Le reçu est imprimable aussitôt.</Info>}
       <h2 className="section-title">Historique des paiements</h2>
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="N° de paiement, code ou nom du conducteur" />

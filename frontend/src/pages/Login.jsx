@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { post } from '../lib/api.js'
-import { Button, ErrorBox, Field, Input, Check, Icon, ThemeToggle } from '../components/ui.jsx'
+import { indicesAppareil, envoyerPosition, MENTION } from '../lib/appareil.js'
+import { Button, ErrorBox, Field, Input, Check, Icon, ThemeToggle, PiedPage } from '../components/ui.jsx'
 
 /** Champ mot de passe avec bouton « afficher / masquer » */
 export function MotDePasse(props) {
@@ -36,7 +37,7 @@ export function AuthPage({ titre, description, children, pied, photo = true }) {
           {children}
           {pied && <p className="auth-pied">{pied}</p>}
         </div>
-        <footer className="auth-footer">© {new Date().getFullYear()} VITAFOAM · Suivi Tuk-tuk &amp; Cyclo</footer>
+        <PiedPage className="auth-footer" />
       </main>
     </div>
   )
@@ -52,10 +53,14 @@ export default function Login({ onLogin }) {
     e.preventDefault()
     setBusy(true)
     setError(null)
-    try { onLogin((await post('auth/login', { email, password, remember })).user) } catch (err) { setError(err) } finally { setBusy(false) }
+    try {
+      const r = await post('auth/login', { email, password, remember, appareil: await indicesAppareil() })
+      if (r.position) envoyerPosition('connexions/position')
+      onLogin(r.user)
+    } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return (
-    <AuthPage titre="Connexion" description="Connectez-vous avec votre adresse e-mail et votre mot de passe." pied={<>Mot de passe oublié : demandez à un administrateur de le réinitialiser.<br /><a href="/espace-conducteur">Vous êtes conducteur ? Ouvrir votre espace</a></>}>
+    <AuthPage titre="Connexion" description="Connectez-vous avec votre adresse e-mail et votre mot de passe." pied={<>Mot de passe oublié : demandez à un administrateur de le réinitialiser.<br /><span className="muted small">{MENTION}</span><br /><a href="/espace-conducteur">Vous êtes conducteur ? Ouvrir votre espace</a></>}>
       <form className="auth-formulaire" onSubmit={submit}>
         <ErrorBox error={error} />
         <Field label="E-mail"><Input type="email" value={email} onChange={setEmail} autoComplete="username" placeholder="nom@vitafoam.mg" required autoFocus /></Field>

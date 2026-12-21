@@ -4,7 +4,7 @@
  *  Odoo → Application : devis / commandes (sale.order) et factures avec état de paiement (account.move).
  */
 import { query, queryOne, execute, transaction, inList } from './db.js'
-import { ApiError, now, ariary, variantesTelephone, parseJson } from './util.js'
+import { ApiError, regle, now, ariary, variantesTelephone, parseJson } from './util.js'
 import { TYPES_VENTE } from './ref.js'
 import * as P from './parametres.js'
 import { evenement } from './journal.js'
@@ -27,7 +27,12 @@ async function conf() {
   return { url: String(t.odoo_url || '').replace(/\/+$/, ''), base: t.odoo_base, user: t.odoo_utilisateur, key: t.odoo_cle_api, actif: !!t.odoo_actif }
 }
 export async function estConfigure() { const c = await conf(); return !!(c.url && c.base && c.user && c.key) }
-export async function estActif() { return (await estConfigure()) && (await conf()).actif }
+/** Réglage « Utiliser Odoo » : décoché, rien ne part vers Odoo et l'interface cache tout ce qui le concerne */
+export const estUtilise = async () => !!(await P.get('odoo_utilise'))
+export async function exigerUtilise() {
+  if (!(await estUtilise())) throw regle('Odoo est désactivé : cochez « Utiliser Odoo » dans Réglages › Paramètres et barème › Connexion Odoo.')
+}
+export async function estActif() { return (await estUtilise()) && (await estConfigure()) && (await conf()).actif }
 
 async function appel(service, method, args) {
   const c = await conf()

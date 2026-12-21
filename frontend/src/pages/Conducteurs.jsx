@@ -4,7 +4,7 @@ import { ariary, dateFr, tel, nomComplet } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import {
   useApp, useCan, useApi, useFilters, useAction, PageHead, Card, DataTable, Pagination, Toolbar, SearchBox, Select, AgenceSelect,
-  Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, DL, Tabs, Stat, Icon, Info, SignaturePad, Check,
+  Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, DL, Tabs, Stat, Icon, Info, SignaturePad, Check, ConfirmModal,
 } from '../components/ui.jsx'
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
 
@@ -146,7 +146,7 @@ function Formulaire({ id }) {
 }
 
 function FicheConducteur({ id }) {
-  const { ref, toast } = useApp()
+  const { ref, toast, odoo } = useApp()
   const can = useCan()
   const [onglet, setOnglet] = useState('visites')
   const [page, setPage] = useState(1)
@@ -163,7 +163,7 @@ function FicheConducteur({ id }) {
     visites: [{ label: 'Fiche', render: r => <b>{r.numero}</b> }, { label: 'Date', render: r => dateFr(r.date_visite) }, { label: 'Client', render: r => <>{nomComplet(r.client_nom, r.client_prenom)}<div className="muted small">{tel(r.client_telephone)}</div></> },
       { label: 'Statut', render: r => <><Badge statut={r.statut} refName="STATUTS_FICHE" />{r.est_doublon ? <Badge statut="rejetee">Doublon</Badge> : null}</> }],
     clients: [{ label: 'Client', render: r => nomComplet(r.nom, r.prenom) }, { label: 'Téléphone', render: r => tel(r.telephone) }, { label: 'Quartier', render: r => r.quartier || '—' },
-      { label: 'Attribution', render: r => `${dateFr(r.attribue_le, false)} → ${dateFr(r.attribution_fin, false)}` }, { label: 'Odoo', render: r => <Badge statut={r.odoo_statut} /> }],
+      { label: 'Attribution', render: r => `${dateFr(r.attribue_le, false)} → ${dateFr(r.attribution_fin, false)}` }, odoo && { label: 'Odoo', render: r => <Badge statut={r.odoo_statut} /> }].filter(Boolean),
     ventes: [{ label: 'Document', render: r => <>{r.reference}<div className="muted small">{ref.TYPES_VENTE[r.type]}</div></> }, { label: 'Client', render: r => nomComplet(r.client_nom, r.client_prenom) },
       { label: 'Date', render: r => dateFr(r.date_document, false) }, { label: 'État', render: r => r.etat_libelle }, { label: 'Montant', num: true, render: r => ariary(r.montant_total) }],
     commissions: [{ label: 'Date', render: r => dateFr(r.created_at) }, { label: 'Client', render: r => nomComplet(r.client_nom, r.client_prenom) }, { label: 'Type', render: r => ref.TYPES_COMMISSION[r.type] },
@@ -199,7 +199,7 @@ function FicheConducteur({ id }) {
             {c.photo ? <img src={`/api/conducteurs/${c.id}/photo?v=${encodeURIComponent(c.updated_at || '')}`} alt="" className="photo" /> : <div className="photo vide"><Icon name="person" size={40} /></div>}
             <DL items={[
               form.ligne('telephone', 'Téléphone', tel(c.telephone)), form.ligne('cin', 'N° CIN', c.cin), form.ligne('immatriculation', 'Immatriculation', c.immatriculation), ...form.lignes(c.perso), ['Paiement', `${ref.MODES_PAIEMENT_CONDUCTEUR[c.mode_paiement]}${c.operateur_mobile ? ` — ${ref.OPERATEURS[c.operateur_mobile]} ${tel(c.numero_mobile_money)}` : ''}`],
-              ['Charte signée', c.charte_signee_le ? dateFr(c.charte_signee_le) : 'non'], ['Espace conducteur', !acces.actif ? 'Accès non ouvert' : acces.derniere_connexion_le ? `Dernière connexion le ${dateFr(acces.derniere_connexion_le)}` : 'Accès ouvert, jamais connecté'],
+              ['Charte signée', c.charte_signee_le ? dateFr(c.charte_signee_le) : 'non'], ['Espace conducteur', acces.archive ? 'Login archivé' : !acces.actif ? 'Accès non ouvert' : acces.derniere_connexion_le ? `Dernière connexion le ${dateFr(acces.derniere_connexion_le)}` : 'Accès ouvert, jamais connecté'],
               ['Inscrit le', `${dateFr(c.created_at)}${c.createur ? ` par ${c.createur}` : ''}`],
             ]} />
           </div>
@@ -208,7 +208,7 @@ function FicheConducteur({ id }) {
           <div className="actions-liste">
             {can('conducteurs.modifier') && <Button variant="ghost" icon="swap_horiz" onClick={() => setModale('statut')}>Changer le statut (actif, suspendu, radié)</Button>}
             {can('conducteurs.modifier') && <Button variant="ghost" icon="draw" onClick={() => setModale('charte')}>{c.charte_signee_le ? 'Signer à nouveau la charte' : 'Faire signer la charte'}</Button>}
-            {can('conducteurs.modifier') && (c.statut !== 'radie' || acces.actif) && <Button variant="ghost" icon="lock_open" onClick={() => setModale('acces')}>{acces.actif ? 'Modifier son login' : 'Créer son login'}</Button>}
+            {can('conducteurs.modifier') && (c.statut !== 'radie' || acces.actif || acces.archive) && <Button variant="ghost" icon="lock_open" onClick={() => setModale('acces')}>{acces.actif || acces.archive ? 'Gérer son login' : 'Créer son login'}</Button>}
             {can('alertes.traiter') && <Button variant="ghost" icon={c.commissions_bloquees ? 'lock_open' : 'lock'} busy={busy === 'bloc'} onClick={() => run('bloc', () => post(`conducteurs/${c.id}/blocage`), r => (r.bloquees ? 'Commissions bloquées.' : 'Commissions débloquées.'), reload)}>{c.commissions_bloquees ? 'Débloquer les commissions' : 'Bloquer les commissions'}</Button>}
           </div>
         </Card>
@@ -261,7 +261,7 @@ function ModaleCharte({ c, onClose, onDone }) {
         <p>3. La commission d’achat n’est due que si la facture est entièrement encaissée, dans le délai suivant la visite.</p>
         <p>4. Un client est attribué au premier conducteur qui l’amène. Un client déjà attribué ne donne droit à aucune commission.</p>
         <p>5. Toute fraude entraîne la suspension, le blocage des commissions et peut conduire à la radiation.</p>
-        <p>6. Les commissions validées sont payées chaque semaine, en espèces contre signature ou par Mobile Money.</p>
+        <p>6. Les commissions validées sont payées chaque semaine, en espèces ou par Mobile Money.</p>
       </div>
       <p><b>{c.code} — {nomComplet(c.nom, c.prenom)}</b> : signature</p>
       <SignaturePad onChange={setSig} />
@@ -274,6 +274,7 @@ export function ModaleAcces({ c, acces, onClose, onDone }) {
   const [cree, setCree] = useState(null)
   const [ident, setIdent] = useState(acces.identifiant || '')
   const [mdp, setMdp] = useState('')
+  const [supprimer, setSupprimer] = useState(false)
   const [busy, run] = useAction()
   const adresse = `${window.location.origin}/espace-conducteur`
   const message = cree && `Votre espace Vitafoam : ${adresse}\nIdentifiant : ${cree.identifiant}\nMot de passe provisoire : ${cree.motDePasse}`
@@ -287,10 +288,33 @@ export function ModaleAcces({ c, acces, onClose, onDone }) {
     )
   }
   const fini = r => { setCree(r); onDone() }
+  const termine = () => { onDone(); onClose() }
   const identiqueA = (acces.identifiant || c.code) === (ident.trim().toUpperCase() || c.code)
+  if (supprimer) {
+    return (
+      <ConfirmModal title={`Supprimer le login de ${c.code} ?`} confirm="Supprimer le login" danger onClose={() => setSupprimer(false)}
+        onConfirm={async () => { await del(`conducteurs/${c.id}/acces`); toast('Login supprimé.'); termine() }}>
+        <p>{nomComplet(c.nom, c.prenom)} ne pourra plus se connecter et son identifiant sera libéré. Sa fiche, ses clients et ses gains ne changent pas. Vous pourrez lui créer un nouveau login plus tard.</p>
+      </ConfirmModal>
+    )
+  }
+  if (acces.archive) {
+    return (
+      <Modal title={`Login de ${c.code}`} onClose={onClose} footer={<>
+        <Button variant="ghost" icon="delete" onClick={() => setSupprimer(true)}>Supprimer le login</Button>
+        {c.statut !== 'radie' && <Button icon="restart_alt" busy={busy === 'a'} onClick={() => run('a', () => post(`conducteurs/${c.id}/acces/activer`), 'Login réactivé : le conducteur peut se reconnecter.', termine)}>Réactiver</Button>}
+      </>}>
+        <Info tone="orange" icon="archive">Login archivé : {nomComplet(c.nom, c.prenom)} ne peut pas se connecter. Son identifiant <b>{acces.identifiant || c.code}</b> et son mot de passe sont gardés.</Info>
+        <p className="muted">Réactiver : il se reconnecte avec le même identifiant et le même mot de passe. Supprimer : le login disparaît, sa fiche et ses gains restent.</p>
+      </Modal>
+    )
+  }
   return (
     <Modal title={`Login de ${c.code}`} onClose={onClose} footer={acces.actif
-      ? <Button variant="danger" busy={busy === 'f'} onClick={() => run('f', () => del(`conducteurs/${c.id}/acces`), 'Accès fermé.', () => { onDone(); onClose() })}>Fermer l’accès</Button>
+      ? <>
+        <Button variant="ghost" icon="delete" onClick={() => setSupprimer(true)}>Supprimer</Button>
+        <Button variant="ghost" icon="archive" busy={busy === 'f'} onClick={() => run('f', () => post(`conducteurs/${c.id}/acces/archiver`), 'Login archivé : le conducteur ne peut plus se connecter.', termine)}>Archiver</Button>
+      </>
       : <Button icon="lock_open" busy={busy === 'o'} onClick={() => run('o', () => post(`conducteurs/${c.id}/acces`, { identifiant: ident, motDePasse: mdp }), null, fini)}>Créer le login</Button>}>
       <p>{nomComplet(c.nom, c.prenom)}. Son code <b>{c.code}</b> et son téléphone <b>{tel(c.telephone)}</b> permettent toujours de se connecter.</p>
       <Field label="Identifiant" hint="Facultatif, au choix : lettres, chiffres, point ou tiret (ex. RAKOTO.JEAN)">
@@ -301,7 +325,7 @@ export function ModaleAcces({ c, acces, onClose, onDone }) {
         <div className="input-group"><Input value={mdp} onChange={setMdp} placeholder="Automatique" maxLength={72} autoComplete="off" />
           {acces.actif && c.statut !== 'radie' && <Button busy={busy === 'o'} onClick={() => run('o', () => post(`conducteurs/${c.id}/acces`, { motDePasse: mdp }), null, fini)}>Changer</Button>}</div>
       </Field>
-      {acces.actif && <p className="muted">Changer le mot de passe déconnecte ses appareils. Changer l’identifiant ne le déconnecte pas.</p>}
+      {acces.actif && <p className="muted">Changer le mot de passe déconnecte ses appareils. Changer l’identifiant ne le déconnecte pas. Archiver bloque la connexion sans rien effacer.</p>}
     </Modal>
   )
 }
@@ -310,7 +334,6 @@ function ModalePaiement({ c, modifieLe, apercu, peutValider, onClose, onDone }) 
   const { ref, toast } = useApp()
   const [mode, setMode] = useState(c.mode_paiement === 'mobile_money' && c.operateur_mobile ? c.operateur_mobile : 'especes')
   const [reference, setReference] = useState('')
-  const [sig, setSig] = useState(null)
   const [validerAvant, setValiderAvant] = useState(false)
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -320,7 +343,7 @@ function ModalePaiement({ c, modifieLe, apercu, peutValider, onClose, onDone }) 
     setBusy(true)
     setErr(null)
     try {
-      const r = await post(`conducteurs/${c.id}/payer`, { mode, reference, signature: mode === 'especes' ? sig : null, valider_avant: validerAvant })
+      const r = await post(`conducteurs/${c.id}/payer`, { mode, reference, valider_avant: validerAvant })
       setFait(r)
       toast(`Paiement ${r.numero} enregistré.`)
       onDone()
@@ -347,7 +370,6 @@ function ModalePaiement({ c, modifieLe, apercu, peutValider, onClose, onDone }) 
         <Field label="Mode de paiement"><Select value={mode} onChange={setMode} options={ref.MODES_PAIEMENT} /></Field>
         {mode !== 'especes' && <Field label="Référence de la transaction" required><Input value={reference} onChange={setReference} /></Field>}
       </div>
-      {mode === 'especes' && <><p className="muted">Paiement en espèces : signature du conducteur obligatoire.</p><SignaturePad onChange={setSig} /></>}
     </Modal>
   )
 }

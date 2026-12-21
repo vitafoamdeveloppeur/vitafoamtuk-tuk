@@ -2,7 +2,7 @@ import { post, qs, exportUrl } from '../lib/api.js'
 import { ariary, dateFr } from '../lib/format.js'
 import { useApp, useCan, useApi, useFilters, useAction, PageHead, PageTabs, Card, DataTable, Pagination, Toolbar, PlusFiltres, SearchBox, Select, AgenceSelect, PeriodePicker, Badge, Button, ErrorBox, Loading, Icon, Stat, Info } from '../components/ui.jsx'
 
-const ONGLETS = [{ to: '/historique', label: 'Activité', droit: 'historique.lire' }, { to: '/audit', label: "Journal d'audit", droit: 'audit.lire' }, { to: '/odoo', label: 'Synchronisation Odoo', droit: 'parametres.lire' }]
+const ONGLETS = [{ to: '/historique', label: 'Activité', droit: 'historique.lire' }, { to: '/audit', label: "Journal d'audit", droit: 'audit.lire' }, { to: '/odoo', label: 'Synchronisation Odoo', droit: 'parametres.lire', odoo: true }]
 
 export default function Journaux({ path }) {
   if (path === '/audit') return <Audit />
@@ -54,7 +54,7 @@ function Audit() {
       <PageTabs tabs={ONGLETS} current="/audit" />
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Utilisateur, objet, détail" />
-        <Select value={f.action} onChange={v => set('action', v)} options={{ connexion: 'Connexion', connexion_echec: 'Échec de connexion', creer: 'Création', modifier: 'Modification', supprimer: 'Suppression', mot_de_passe: 'Mot de passe' }} placeholder="Toutes les actions" />
+        <Select value={f.action} onChange={v => set('action', v)} options={{ connexion: 'Connexion', connexion_echec: 'Échec de connexion', creer: 'Création', modifier: 'Modification', supprimer: 'Suppression', archiver: 'Archivage', activer: 'Réactivation', importer: 'Import', deconnecter: 'Déconnexion à distance', mot_de_passe: 'Mot de passe' }} placeholder="Toutes les actions" />
         <PeriodePicker du={f.du} au={f.au} onChange={(du, au) => set({ du, au })} />
       </Toolbar>
       <ErrorBox error={error} onRetry={reload} />
@@ -71,6 +71,12 @@ function Audit() {
 }
 
 function JournalOdoo() {
+  const { odoo } = useApp()
+  if (!odoo) return <><PageHead title="Synchronisation Odoo" /><Info icon="cloud-slash">Odoo n’est pas utilisé. Pour le remettre, cochez « Utiliser Odoo » dans Réglages › Paramètres et barème › Connexion Odoo.</Info></>
+  return <JournalOdooActif />
+}
+
+function JournalOdooActif() {
   const can = useCan()
   const [f, set] = useFilters({})
   const [busy, run] = useAction()

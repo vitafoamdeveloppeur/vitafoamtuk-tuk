@@ -20,12 +20,12 @@ function Logins() {
   const [choisi, setChoisi] = useState(null)
   return (
     <>
-      <PageHead title="Logins des conducteurs" subtitle="Identifiant et mot de passe de chaque conducteur">
+      <PageHead title="Logins des conducteurs" subtitle="Créer, modifier, archiver, réactiver ou supprimer le login de chaque conducteur">
         {can('conducteurs.creer') && <Link to="/conducteurs/nouveau" className="btn btn-ghost"><Icon name="add" /><span>Inscrire un conducteur</span></Link>}
       </PageHead>
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Code, nom, identifiant ou téléphone" />
-        <Select value={f.etat} onChange={v => set('etat', v)} options={{ sans: 'Sans login', ouvert: 'Avec login', jamais: 'Jamais connectés' }} placeholder="Tous les conducteurs" />
+        <Select value={f.etat} onChange={v => set('etat', v)} options={{ ouvert: 'Login actif', archive: 'Login archivé', sans: 'Sans login', jamais: 'Jamais connectés' }} placeholder="Tous les conducteurs" />
         <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
       </Toolbar>
       <ErrorBox error={error} onRetry={reload} />
@@ -33,14 +33,14 @@ function Logins() {
         {loading && !data ? <Loading /> : <DataTable rows={data?.rows} empty="Aucun conducteur." columns={[
           { label: 'Code', render: c => <Link to={`/conducteurs/${c.id}`}><b>{c.code}</b></Link> }, { label: 'Nom', render: c => nomComplet(c.nom, c.prenom) },
           { label: 'Téléphone', render: c => tel(c.telephone) }, { label: 'Agence', key: 'agence' },
-          { label: 'Identifiant', render: c => (c.actif ? c.identifiant || c.code : '—') },
-          { label: 'Login', render: c => (c.actif ? <Badge tone="vert">Ouvert</Badge> : <Badge tone="gris">Aucun</Badge>) },
+          { label: 'Identifiant', render: c => (c.actif || c.archive ? c.identifiant || c.code : '—') },
+          { label: 'Login', render: c => (c.actif ? <Badge tone="vert">Actif</Badge> : c.archive ? <Badge tone="orange">Archivé</Badge> : <Badge tone="gris">Aucun</Badge>) },
           { label: 'Dernière connexion', render: c => (c.derniere_connexion_le ? dateFr(c.derniere_connexion_le) : '—') },
-          { label: '', render: c => (c.actif || c.statut !== 'radie' ? <Button variant={c.actif ? 'ghost' : 'primary'} onClick={() => setChoisi(c)}>{c.actif ? 'Modifier' : 'Créer le login'}</Button> : <Badge statut={c.statut} refName="STATUTS_CONDUCTEUR" />) },
+          { label: '', render: c => (c.actif || c.archive || c.statut !== 'radie' ? <Button variant={c.actif || c.archive ? 'ghost' : 'primary'} onClick={() => setChoisi(c)}>{c.actif ? 'Gérer' : c.archive ? 'Réactiver ou supprimer' : 'Créer le login'}</Button> : <Badge statut={c.statut} refName="STATUTS_CONDUCTEUR" />) },
         ]} />}
       </Card>
       <Pagination data={data} onPage={p => set('page', p)} />
-      {choisi && <ModaleAcces c={choisi} acces={{ actif: !!choisi.actif, identifiant: choisi.identifiant }} onClose={() => setChoisi(null)} onDone={reload} />}
+      {choisi && <ModaleAcces c={choisi} acces={{ actif: !!choisi.actif, archive: !!choisi.archive, identifiant: choisi.identifiant }} onClose={() => setChoisi(null)} onDone={reload} />}
     </>
   )
 }

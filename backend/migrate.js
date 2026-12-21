@@ -33,6 +33,12 @@ export async function migrate() {
     await ajouterColonne(conn, 'conducteurs', 'cin_verso', 'VARCHAR(200) NULL AFTER cin_recto')
     // identifiant de connexion personnalisé des conducteurs
     await ajouterColonne(conn, 'conducteurs_acces', 'identifiant', 'VARCHAR(40) NULL UNIQUE AFTER conducteur_id')
+    // archivage et suppression des logins
+    await ajouterColonne(conn, 'utilisateurs', 'supprime_le', 'DATETIME NULL AFTER derniere_connexion_le')
+    await ajouterColonne(conn, 'conducteurs_acces', 'archive_le', 'DATETIME NULL AFTER paiement_modifie_le')
+    // journal des connexions : chaque session pointe vers sa ligne du journal
+    await ajouterColonne(conn, 'sessions', 'connexion_id', 'INT UNSIGNED NULL')
+    await ajouterColonne(conn, 'conducteurs_sessions', 'connexion_id', 'INT UNSIGNED NULL')
   } finally {
     conn.release()
   }

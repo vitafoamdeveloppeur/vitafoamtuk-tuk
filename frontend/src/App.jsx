@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from './lib/api.js'
 import { navigate, useLocation, match } from './lib/router.js'
-import { AppContext, Icon, Link, Loading, Button, ThemeToggle, useToasts } from './components/ui.jsx'
+import { AppContext, Icon, Link, Loading, Button, ThemeToggle, useToasts, PiedPage } from './components/ui.jsx'
 import Login, { ChangerMotDePasse } from './pages/Login.jsx'
 
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
@@ -19,6 +19,7 @@ const PagePerso = lazy(() => import('./pages/PagePerso.jsx'))
 const AccesConducteurs = lazy(() => import('./pages/AccesConducteurs.jsx'))
 const Aide = lazy(() => import('./pages/Aide.jsx'))
 const MonEspace = lazy(() => import('./pages/MonEspace.jsx'))
+const Connexions = lazy(() => import('./pages/Connexions.jsx'))
 
 // Menu principal : [groupe, [[libellé, icône, [[chemin, droit], …onglets], motifs actifs, [compteur, texte]]]]
 const MENU = [
@@ -29,7 +30,7 @@ const MENU = [
   ['Clients et ventes', [
     ['Fiches de suivi', 'assignment', [['/fiches', 'fiches.lire']], ['/fiches/'], ['fiches_a_valider', 'visite(s) à valider']],
     ['Clients', 'groups', [['/clients', 'clients.lire']], ['/clients/']],
-    ['Ventes', 'shopping_cart', [['/ventes', 'ventes.lire']], [], ['ventes_a_approuver', 'achat(s) hors Odoo à valider']],
+    ['Ventes', 'shopping_cart', [['/ventes', 'ventes.lire']], [], ['ventes_a_approuver', 'achat(s) déclaré(s) à valider']],
   ]],
   ['Conducteurs', [
     ['Conducteurs', 'electric_rickshaw', [['/conducteurs', 'conducteurs.lire']], ['/conducteurs/']],
@@ -50,6 +51,7 @@ const MENU = [
     ['Agences', 'shop', [['/agences', 'agences.lire']], ['/agences/']],
     ['Utilisateurs', 'person', [['/utilisateurs', 'utilisateurs.lire']]],
     ['Rôles et droits', 'verified', [['/roles', 'roles.lire']]],
+    ['Connexions', 'shield-lock', [['/connexions', 'connexions.lire']]],
     ['Paramètres et barème', 'settings', [['/parametres', 'parametres.lire']]],
     ['Personnalisation', 'sliders', [['/personnalisation', 'parametres.lire']]],
   ]],
@@ -66,18 +68,19 @@ const ROUTES = [
   ['/rapports', Rapports], ['/comptes-rendus', Rapports], ['/comptes-rendus/:id', Rapports],
   ['/historique', Journaux], ['/audit', Journaux], ['/odoo', Journaux],
   ['/agences', Admin], ['/agences/:id', Admin], ['/utilisateurs', Admin], ['/roles', Admin], ['/parametres', Admin], ['/personnalisation', Admin],
-  ['/inscriptions', AccesConducteurs], ['/acces-conducteurs', AccesConducteurs],
+  ['/inscriptions', AccesConducteurs], ['/acces-conducteurs', AccesConducteurs], ['/connexions', Connexions],
   ['/p/:id', PagePerso],
   ['/mon-espace', MonEspace], ['/aide', Aide],
 ]
 
 /** Menu selon les droits, avec les noms, les pages masquées et les pages ajoutées réglés dans Personnalisation */
-function sections(user, perso) {
+function sections(user, perso, odoo) {
+  // « Utiliser Odoo » décoché : le journal Odoo disparaît du menu
   const can = d => user.droits.includes(d)
   const reglages = perso?.pages || {}
   const ajoutees = (perso?.pagesPerso || []).map(p => ({ label: p.titre, icon: p.icone, to: `/p/${p.id}`, actifs: [`/p/${p.id}`] }))
   const menu = MENU.map(([titre, entrees]) => [titre, entrees.map(([label, icon, onglets, autres = [], compteur]) => {
-    const permis = onglets.filter(([, d]) => can(d))
+    const permis = onglets.filter(([c, d]) => can(d) && (odoo || c !== '/odoo'))
     const visibles = permis.filter(([c]) => !reglages[c]?.masquee)
     if (!visibles.length) return null
     // Une entrée qui regroupe plusieurs onglets garde son nom : chaque onglet porte le sien
@@ -224,10 +227,10 @@ function Shell({ user, children, path, onLogout, menu }) {
       <aside className="sidebar" id="menu-principal">
         <Link to="/" className="marque"><img src="/vitafoam-logo.png" alt="Vitafoam" /><span>Suivi Tuk-tuk &amp; Cyclo</span></Link>
         <Navigation menu={menu} path={path} />
-        <div className="sidebar-foot"><span>© {new Date().getFullYear()} Vitafoam Madagascar</span></div>
+        <div className="sidebar-foot"><span>Développé par Gerald</span><span>© Vitafoam MG</span></div>
       </aside>
       <main className="main">
-        <div className="content"><div className="page" key={path}>{children}</div></div>
+        <div className="content"><div className="page" key={path}>{children}</div><PiedPage /></div>
       </main>
     </div>
   )
@@ -256,8 +259,9 @@ export default function App() {
   if (user.motDePasseProvisoire) return <ChangerMotDePasse onDone={() => setUser({ ...user, motDePasseProvisoire: false })} onLogout={logout} />
   if (!refData) return <Loading />
 
-  const menu = sections(user, refData.perso)
-  const ctx = { user, ref: refData.ref, agences: refData.agences, roles: refData.roles, odooUrl: refData.odooUrl, entreprise: refData.entreprise, toast, reloadRef: chargerRef, setUser, perso: refData.perso, path }
+  const odoo = refData.odoo !== false
+  const menu = sections(user, refData.perso, odoo)
+  const ctx = { user, ref: refData.ref, agences: refData.agences, roles: refData.roles, odoo, odooUrl: odoo ? refData.odooUrl : '', entreprise: refData.entreprise, toast, reloadRef: chargerRef, setUser, perso: refData.perso, path }
   let Page = null
   let params = {}
   for (const [pattern, Comp] of ROUTES) {

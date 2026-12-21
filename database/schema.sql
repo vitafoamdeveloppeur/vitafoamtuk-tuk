@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS utilisateurs (
   mot_de_passe_provisoire TINYINT(1) NOT NULL DEFAULT 0,
   notifications JSON NULL,                              -- { commissions, alertes, compte_rendu }
   derniere_connexion_le DATETIME NULL,
+  supprime_le DATETIME NULL,                           -- compte supprimé : masqué partout, le nom reste dans l'historique
   created_at DATETIME NOT NULL,
   updated_at DATETIME NULL,
   KEY idx_utilisateurs_role (role)
@@ -426,6 +427,7 @@ CREATE TABLE IF NOT EXISTS conducteurs_acces (
   provisoire TINYINT(1) NOT NULL DEFAULT 1,
   derniere_connexion_le DATETIME NULL,
   paiement_modifie_le DATETIME NULL,                 -- coordonnées de paiement changées par le conducteur, à vérifier au prochain paiement
+  archive_le DATETIME NULL,                          -- login archivé : connexion impossible, mot de passe gardé pour le réactiver
   created_at DATETIME NOT NULL,
   CONSTRAINT fk_acces_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -483,6 +485,36 @@ CREATE TABLE IF NOT EXISTS demandes_paiement (
   CONSTRAINT fk_demandes_conducteur FOREIGN KEY (conducteur_id) REFERENCES conducteurs(id),
   CONSTRAINT fk_demandes_paiement FOREIGN KEY (paiement_id) REFERENCES paiements(id) ON DELETE SET NULL,
   CONSTRAINT fk_demandes_user FOREIGN KEY (traite_par) REFERENCES utilisateurs(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------- journal des connexions (Réglages › Connexions)
+CREATE TABLE IF NOT EXISTS connexions (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  type VARCHAR(12) NOT NULL,                         -- utilisateur | conducteur
+  user_id INT UNSIGNED NULL,
+  conducteur_id INT UNSIGNED NULL,
+  nom VARCHAR(150) NULL,                             -- nom au moment de la connexion
+  identifiant VARCHAR(190) NULL,                     -- e-mail ou identifiant saisi
+  succes TINYINT(1) NOT NULL,
+  motif VARCHAR(150) NULL,                           -- raison d'un échec
+  ip VARCHAR(45) NULL,
+  user_agent VARCHAR(400) NULL,
+  type_appareil VARCHAR(20) NULL,                    -- téléphone | tablette | ordinateur
+  marque VARCHAR(40) NULL,
+  modele VARCHAR(80) NULL,
+  systeme VARCHAR(60) NULL,
+  navigateur VARCHAR(60) NULL,
+  latitude DECIMAL(9,6) NULL,
+  longitude DECIMAL(9,6) NULL,
+  precision_m INT UNSIGNED NULL,
+  position_le DATETIME NULL,
+  debut DATETIME NOT NULL,
+  fin DATETIME NULL,
+  fin_motif VARCHAR(60) NULL,                        -- déconnexion | déconnecté par un administrateur | mot de passe changé…
+  KEY idx_connexions_debut (debut),
+  KEY idx_connexions_user (user_id),
+  KEY idx_connexions_conducteur (conducteur_id),
+  KEY idx_connexions_ip (ip)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------- données de départ

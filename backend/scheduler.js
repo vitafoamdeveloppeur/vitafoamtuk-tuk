@@ -66,6 +66,7 @@ async function tick() {
     await execute('DELETE FROM sessions WHERE expires_at < UNIX_TIMESTAMP()')
     await execute('DELETE FROM conducteurs_sessions WHERE expires_at < UNIX_TIMESTAMP()')
     await execute('DELETE FROM audit_log WHERE at < ?', [`${Number(jour.slice(0, 4)) - 1}${jour.slice(4)} 00:00:00`])
+    await execute('DELETE FROM connexions WHERE debut < ?', [`${Number(jour.slice(0, 4)) - 1}${jour.slice(4)} 00:00:00`])
     return 'ok'
   })
 }

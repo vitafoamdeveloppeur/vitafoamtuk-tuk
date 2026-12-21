@@ -7,7 +7,7 @@ const PRECISIONS = { conducteurs: 'Situation actuelle ; visites comptées sur la
 
 /** Détail d'un indicateur du tableau de bord : la liste exacte derrière le chiffre de la carte */
 export default function Indicateur({ params }) {
-  const { ref } = useApp()
+  const { ref, odoo } = useApp()
   const can = useCan()
   const cle = params.cle
   const connu = Object.hasOwn(INDICATEURS, cle)
@@ -24,7 +24,7 @@ export default function Indicateur({ params }) {
     conducteurs: { vers: r => `/conducteurs/${r.id}`, colonnes: [{ label: 'Code', render: r => <><b>{r.code}</b><div className="muted small">{ref.TYPES_VEHICULE[r.type]}</div></> }, { label: 'Nom', render: r => nomComplet(r.nom, r.prenom) },
       { label: 'Téléphone', render: r => tel(r.telephone) }, { label: 'Agence', key: 'agence' }, { label: 'Visites', key: 'visites', num: true }] },
     orientes: { vers: r => `/clients/${r.id}`, colonnes: clients }, acheteurs: { vers: r => `/clients/${r.id}`, colonnes: clients },
-    ca: { vers: can('clients.lire') ? r => `/clients/${r.client_id}` : null, colonnes: [{ label: 'Facture', render: r => <><b>{r.reference}</b>{r.odoo_modele === 'manuel' && <div className="muted small">Hors Odoo</div>}</> },
+    ca: { vers: can('clients.lire') ? r => `/clients/${r.client_id}` : null, colonnes: [{ label: 'Facture', render: r => <><b>{r.reference}</b>{r.odoo_modele === 'manuel' && <div className="muted small">{odoo ? 'Hors Odoo' : 'Achat déclaré'}</div>}</> },
       { label: 'Date', render: r => dateFr(r.date_document, false) }, { label: 'Client', render: r => nomComplet(r.client_nom, r.client_prenom) }, { label: 'Conducteur', key: 'conducteur_code' }, { label: 'Agence', key: 'agence' },
       { label: 'Niveau', render: r => ref.NIVEAUX[r.niveau] || '—' }, { label: 'Montant', num: true, render: r => ariary(r.montant_total) }] },
     commissions: { vers: can('fiches.lire') ? r => r.fiche_suivi_id && `/fiches/${r.fiche_suivi_id}` : null, colonnes: commissions },

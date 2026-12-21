@@ -1,4 +1,4 @@
-/** Paiement des conducteurs : état à payer, net, preuve (signature ou référence Mobile Money), reçu */
+/** Paiement des conducteurs : état à payer, net, référence Mobile Money, reçu (sans signature du conducteur) */
 import { query, queryOne, execute, transaction } from './db.js'
 import { ApiError, regle, now, today, ariary } from './util.js'
 import { MODES_PAIEMENT } from './ref.js'
@@ -6,7 +6,6 @@ import * as P from './parametres.js'
 import { evenement } from './journal.js'
 import { numeroPaiement } from './numerotation.js'
 import * as Commissions from './commissions.js'
-import { enregistrerImage } from './storage.js'
 import { can } from './auth.js'
 
 /** État de paiement : par conducteur, commissions validées non payées moins les régularisations */
@@ -45,11 +44,9 @@ export async function payer(conducteurId, b, user) {
   if (!MODES_PAIEMENT[mode]) throw regle('Mode de paiement inconnu.')
   const reference = String(b.reference || '').trim().slice(0, 100)
   if (mode !== 'especes' && !reference) throw regle('Paiement Mobile Money : la référence de transaction est obligatoire.')
-  if (mode === 'especes' && !b.signature) throw regle('Paiement en espèces : la signature du conducteur est obligatoire.')
   const conducteur = await queryOne('SELECT ct.*, a.code AS agence_code FROM conducteurs ct JOIN agences a ON a.id = ct.agence_id WHERE ct.id = ?', [conducteurId])
   if (!conducteur) throw new ApiError(404, 'Conducteur introuvable.')
   if (!user.agenceIds.includes(conducteur.agence_id)) throw new ApiError(403, "Vous n'avez pas accès à ce conducteur.")
-  const signature = mode === 'especes' ? enregistrerImage(b.signature, 'signatures', `paiement-${conducteur.id}`, { formats: ['png'], max: 1024 * 1024 }) : null
 
   return transaction(async conn => {
     // Verrou partagé avec les demandes de paiement (demandes.js)
@@ -69,7 +66,7 @@ export async function payer(conducteurId, b, user) {
     const numero = await numeroPaiement(conn, { code: conducteur.agence_code })
     const r = await execute(`INSERT INTO paiements (numero, conducteur_id, agence_id, periode_debut, periode_fin, montant_commissions, montant_regularisations, montant_net,
         mode, reference_transaction, signature, paye_par, paye_le, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [numero, conducteur.id, conducteur.agence_id, debut, today(), brut, regul, net, mode, reference || null, signature, user.id, now(), now()], conn)
+    [numero, conducteur.id, conducteur.agence_id, debut, today(), brut, regul, net, mode, reference || null, null, user.id, now(), now()], conn)
     await execute(`UPDATE commissions SET statut = 'payee', paiement_id = ?, updated_at = ? WHERE id IN (${comms.map(() => '?').join(',')})`, [r.insertId, now(), ...comms.map(c => c.id)], conn)
     await execute("UPDATE demandes_paiement SET statut = 'payee', paiement_id = ?, traite_par = ?, traite_le = ? WHERE conducteur_id = ? AND statut = 'en_attente'", [r.insertId, user.id, now(), conducteur.id], conn)
     await execute('UPDATE conducteurs_acces SET paiement_modifie_le = NULL WHERE conducteur_id = ?', [conducteur.id], conn)

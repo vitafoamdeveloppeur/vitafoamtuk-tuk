@@ -3,11 +3,12 @@
  */
 import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
-import { query, queryOne, execute, inList } from './db.js'
+import { query, queryOne, execute, inList, transaction } from './db.js'
 import { ApiError, text, now, nowSeconds, parseJson, normaliserTelephone, recordId } from './util.js'
 import { ROLES, TOUS_DROITS, droitsParDefaut, PORTEE_PAR_DEFAUT } from './ref.js'
 import { audit } from './journal.js'
 import * as P from './parametres.js'
+import * as Connexions from './connexions.js'
 
 export const COOKIE = 'tuktuk_session'
 const TIMING_FALLBACK_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10)
@@ -85,6 +86,13 @@ export function scope(user, alias, agenceFiltre) {
   return { sql: `${alias}.agence_id IN (${inList(ids)})`, params: ids }
 }
 
+/** Ligne du journal des connexions de la session en cours */
+export async function connexionCourante(req) {
+  const token = req.cookies?.[COOKIE]
+  if (!token) return null
+  return (await queryOne('SELECT connexion_id FROM sessions WHERE token_hash = ? AND expires_at > ?', [sha256(token), nowSeconds()]))?.connexion_id || null
+}
+
 export async function getUser(req) {
   const token = req.cookies?.[COOKIE]
   if (!token) return null
@@ -123,21 +131,40 @@ function cookieOptions(req, maxAgeMs) {
   }
 }
 
+/** Ferme les sessions d'un utilisateur et termine leurs lignes du journal des connexions */
+async function fermerSessions(userId, motif, saufToken = null) {
+  await Connexions.terminerSessions('sessions', 'user_id', userId, motif, saufToken)
+  if (saufToken) await execute('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [userId, saufToken])
+  else await execute('DELETE FROM sessions WHERE user_id = ?', [userId])
+}
+
+/** Connexion : chaque essai, réussi ou non, est inscrit au journal des connexions */
 export async function login(req, res) {
-  await seedAdmin()
   const b = req.body || {}
   const email = String(b.email || '').trim().toLowerCase().slice(0, 190)
+  const trace = { type: 'utilisateur', identifiant: email, appareil: b.appareil }
+  try {
+    return await connecter(req, res, b, email, trace)
+  } catch (e) {
+    if (e instanceof ApiError) await Connexions.enregistrer(req, { ...trace, succes: false, motif: e.message })
+    throw e
+  }
+}
+
+async function connecter(req, res, b, email, trace) {
+  await seedAdmin()
   const ip = req.ip || '?'
   await assertNotLimited(`login:${email}:${ip}`, 5, 900)
   await assertNotLimited(`login-user:${email}`, 30, 900)
   const row = await queryOne(`SELECT ${USER_COLUMNS}, u.password_hash FROM utilisateurs u WHERE u.email = ?`, [email])
+  if (row) Object.assign(trace, { user_id: row.id, nom: row.nom })
   const password = String(b.password || '').slice(0, 200)
   const ok = row ? await bcrypt.compare(password, row.password_hash) : await bcrypt.compare(password, TIMING_FALLBACK_HASH) && false
   if (!ok || !row.actif) {
     await registerAttempt(`login:${email}:${ip}`, 900)
     await registerAttempt(`login-user:${email}`, 900)
     await audit(req, null, 'connexion_echec', 'utilisateurs', '', `E-mail « ${email} »`)
-    throw new ApiError(401, row && !row.actif && ok ? 'Compte désactivé.' : 'E-mail ou mot de passe incorrect.')
+    throw new ApiError(401, row && !row.actif && ok ? 'Compte archivé : adressez-vous à un administrateur.' : 'E-mail ou mot de passe incorrect.')
   }
   await clearAttempts(`login:${email}:${ip}`)
   const token = crypto.randomBytes(32).toString('base64url')
@@ -145,17 +172,22 @@ export async function login(req, res) {
   const t = nowSeconds()
   await execute('DELETE FROM sessions WHERE expires_at < ?', [t])
   await execute('DELETE FROM tentatives WHERE debut < ?', [t - 86400])
-  await execute('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [sha256(token), row.id, t + ttl])
+  const connexionId = await Connexions.enregistrer(req, { ...trace, succes: true })
+  await execute('INSERT INTO sessions (token_hash, user_id, expires_at, connexion_id) VALUES (?, ?, ?, ?)', [sha256(token), row.id, t + ttl, connexionId])
   await execute('UPDATE utilisateurs SET derniere_connexion_le = ? WHERE id = ?', [now(), row.id])
   const user = await enrichir(row)
   await audit(req, user, 'connexion', 'utilisateurs', row.id)
   res.cookie(COOKIE, token, cookieOptions(req, ttl * 1000))
-  return { user }
+  return { user, position: !!(await P.get('connexions_position')) }
 }
 
 export async function logout(req, res) {
   const token = req.cookies?.[COOKIE]
-  if (token) await execute('DELETE FROM sessions WHERE token_hash = ?', [sha256(token)])
+  if (token) {
+    const s = await queryOne('SELECT connexion_id FROM sessions WHERE token_hash = ?', [sha256(token)])
+    await Connexions.terminer(s?.connexion_id, 'Déconnexion')
+    await execute('DELETE FROM sessions WHERE token_hash = ?', [sha256(token)])
+  }
   res.clearCookie(COOKIE, { ...cookieOptions(req, 0), maxAge: undefined })
   return { ok: true }
 }
@@ -173,7 +205,7 @@ export async function changePassword(req, user) {
     throw new ApiError(403, 'Le mot de passe actuel est incorrect.')
   }
   await execute('UPDATE utilisateurs SET password_hash = ?, mot_de_passe_provisoire = 0, updated_at = ? WHERE id = ?', [await hashPassword(nouveau), now(), user.id])
-  await execute('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [user.id, sha256(req.cookies?.[COOKIE] || '')])
+  await fermerSessions(user.id, 'Mot de passe changé sur un autre appareil', sha256(req.cookies?.[COOKIE] || ''))
   await clearAttempts(`password:${user.id}`)
   await audit(req, user, 'mot_de_passe', 'utilisateurs', user.id, 'Mot de passe modifié')
   return { ok: true }
@@ -188,7 +220,7 @@ export async function saveNotifications(req, user) {
 
 // ---------------------------------------------------------------- administration des comptes
 export async function listUsers() {
-  const rows = await query(`SELECT ${USER_COLUMNS}, u.created_at FROM utilisateurs u ORDER BY u.nom`)
+  const rows = await query(`SELECT ${USER_COLUMNS}, u.created_at FROM utilisateurs u WHERE u.supprime_le IS NULL ORDER BY u.nom`)
   const liens = await query('SELECT agence_id, user_id FROM agence_utilisateur')
   return rows.map(r => ({
     id: r.id, nom: r.nom, email: r.email, telephone: r.telephone, role: r.role, portee: r.portee, actif: !!r.actif,
@@ -201,7 +233,7 @@ export async function saveUser(req, current, idParam) {
   const b = req.body || {}
   const id = idParam ? recordId(idParam) : null
   assertCan(current, id ? 'utilisateurs.modifier' : 'utilisateurs.creer')
-  const existant = id ? await queryOne('SELECT id, protege, role FROM utilisateurs WHERE id = ?', [id]) : null
+  const existant = id ? await queryOne('SELECT id, protege, role FROM utilisateurs WHERE id = ? AND supprime_le IS NULL', [id]) : null
   if (id && !existant) throw new ApiError(404, 'Utilisateur introuvable.')
   const nom = text(b.nom, 'Nom', { required: true, max: 150 })
   const email = text(b.email, 'E-mail', { required: true, max: 190 }).toLowerCase()
@@ -235,9 +267,45 @@ export async function saveUser(req, current, idParam) {
   }
   await execute('DELETE FROM agence_utilisateur WHERE user_id = ?', [userId])
   for (const a of agences) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) SELECT id, ? FROM agences WHERE id = ?', [userId, a])
-  if (id && (mdp || !actif)) await execute('DELETE FROM sessions WHERE user_id = ?', [id])
+  if (id && (mdp || !actif)) await fermerSessions(id, mdp ? 'Mot de passe réinitialisé' : 'Compte archivé')
   await audit(req, current, id ? 'modifier' : 'creer', 'utilisateurs', userId, `${email} (${role})`)
   return { ok: true, id: userId }
+}
+
+/**
+ * Archiver (connexion impossible, compte gardé), réactiver ou supprimer un compte.
+ * La suppression libère l'e-mail et retire le compte de toutes les listes ; son nom reste dans l'historique
+ * (fiches saisies, paiements, validations), qui ne doit jamais perdre l'auteur d'une action.
+ */
+export async function changerEtatUser(req, current, idParam, action) {
+  assertCan(current, 'utilisateurs.modifier')
+  const id = recordId(idParam)
+  const u = await queryOne('SELECT id, nom, email, role, actif, protege FROM utilisateurs WHERE id = ? AND supprime_le IS NULL', [id])
+  if (!u) throw new ApiError(404, 'Utilisateur introuvable.')
+  if (u.id === current.id) throw new ApiError(422, 'Vous ne pouvez pas archiver ni supprimer votre propre compte.')
+  if (u.protege) throw new ApiError(403, 'Le compte administrateur initial ne peut être ni archivé ni supprimé.')
+  if (u.role === 'super-admin' && current.role !== 'super-admin') throw new ApiError(403, 'Seul un super administrateur peut archiver ou supprimer un super administrateur.')
+  if (action === 'archiver' || action === 'activer') {
+    await execute('UPDATE utilisateurs SET actif = ?, updated_at = ? WHERE id = ?', [action === 'activer' ? 1 : 0, now(), id])
+    if (action === 'archiver') await fermerSessions(id, 'Compte archivé')
+    await audit(req, current, action === 'activer' ? 'activer' : 'archiver', 'utilisateurs', id, `${u.email} ${action === 'activer' ? 'réactivé' : 'archivé'}`)
+    return { ok: true }
+  }
+  if (action !== 'supprimer') throw new ApiError(404, 'Action inconnue.')
+  const leurre = await hashPassword(crypto.randomBytes(24).toString('base64url'))
+  await Connexions.terminerSessions('sessions', 'user_id', id, 'Compte supprimé')
+  await transaction(async conn => {
+    await execute(`UPDATE utilisateurs SET actif = 0, supprime_le = ?, email = ?, telephone = NULL, password_hash = ?, notifications = NULL, updated_at = ? WHERE id = ?`,
+      [now(), `supprime-${id}-${Date.now()}@compte-supprime.invalid`, leurre, now(), id], conn)
+    await execute('DELETE FROM sessions WHERE user_id = ?', [id], conn)
+    await execute('DELETE FROM agence_utilisateur WHERE user_id = ?', [id], conn)
+    await execute('UPDATE agences SET responsable_id = NULL WHERE responsable_id = ?', [id], conn)
+    await execute('UPDATE agences SET validateur_vente_id = NULL WHERE validateur_vente_id = ?', [id], conn)
+  })
+  const validateurs = await P.validateursInscription()
+  if (validateurs.includes(id)) await P.set('inscription_validateurs', validateurs.filter(x => x !== id).join(','))
+  await audit(req, current, 'supprimer', 'utilisateurs', id, `Compte ${u.email} (${u.nom}) supprimé`)
+  return { ok: true }
 }
 
 export async function saveRole(req, current, cleParam) {

@@ -51,8 +51,8 @@ export const MODULES = {
   tableau_bord: ['Tableau de bord', ['lire']],
   fiches: ['Fiches de suivi (visites)', ['lire', 'creer', 'valider', 'exporter']],
   conducteurs: ['Conducteurs', ['lire', 'creer', 'modifier', 'exporter']],
-  clients: ['Clients', ['lire', 'modifier', 'exporter']],
-  ventes: ['Ventes (Odoo)', ['lire', 'synchroniser', 'exporter']],
+  clients: ['Clients', ['lire', 'modifier', 'exporter', 'importer']],
+  ventes: ['Ventes', ['lire', 'synchroniser', 'exporter', 'importer']],
   commissions: ['Commissions', ['lire', 'valider', 'exporter']],
   paiements: ['Paiements', ['lire', 'payer', 'exporter']],
   alertes: ['Alertes', ['lire', 'traiter']],
@@ -60,13 +60,14 @@ export const MODULES = {
   rapports: ['Rapports', ['lire', 'exporter']],
   comptes_rendus: ['Comptes-rendus', ['lire', 'valider']],
   agences: ['Agences', ['lire', 'creer', 'modifier']],
-  utilisateurs: ['Utilisateurs', ['lire', 'creer', 'modifier']],
+  utilisateurs: ['Utilisateurs', ['lire', 'creer', 'modifier', 'exporter', 'importer']],
   roles: ['Rôles et droits', ['lire', 'modifier']],
   parametres: ['Paramètres (barème, Odoo, e-mails)', ['lire', 'modifier']],
   audit: ["Journal d'audit", ['lire', 'exporter']],
+  connexions: ['Journal des connexions', ['lire', 'exporter', 'modifier']],
 }
 export const ACTIONS = {
-  lire: 'Lire', creer: 'Créer', modifier: 'Modifier', valider: 'Valider', payer: 'Payer', exporter: 'Exporter', synchroniser: 'Synchroniser', traiter: 'Traiter',
+  lire: 'Lire', creer: 'Créer', modifier: 'Modifier', valider: 'Valider', payer: 'Payer', exporter: 'Exporter', importer: 'Importer', synchroniser: 'Synchroniser', traiter: 'Traiter',
 }
 export const TOUS_DROITS = Object.entries(MODULES).flatMap(([m, [, actions]]) => actions.map(a => `${m}.${a}`))
 

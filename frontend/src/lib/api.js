@@ -41,6 +41,23 @@ export function qs(params) {
 export const exportUrl = (path, params) => `/api/${path}${qs({ ...params, format: 'csv', page: undefined })}`
 export const docUrl = path => `/api/documents/${path}`
 
+/** Lit un fichier texte (CSV) : UTF-8, sinon Windows-1252 (fichiers « CSV » enregistrés par Excel en français) */
+export async function lireTexte(file) {
+  const buf = await file.arrayBuffer()
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('windows-1252').decode(buf) }
+}
+
+/** Fait télécharger un petit fichier CSV préparé dans le navigateur (modèle d'import) */
+export function telechargerCsv(nom, lignes) {
+  const esc = v => (/[";\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
+  const blob = new Blob([`\uFEFF${lignes.map(l => l.map(esc).join(';')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = nom
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
 /** Lit une image choisie par l'utilisateur, la réduit (côté le plus long : max px) et renvoie une data URL JPEG */
 export function lireImage(file, max = 900) {
   return new Promise((resolve, reject) => {

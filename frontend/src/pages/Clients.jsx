@@ -7,12 +7,16 @@ import {
   Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, DL, Timeline, Link, Icon, Info,
 } from '../components/ui.jsx'
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
+import ImportModal from '../components/Import.jsx'
 
 const aujourdhui = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Indian/Antananarivo' })
 
 /** Lien vers le document Odoo, ou mention « hors Odoo » pour un achat validé manuellement */
-function DocumentVente({ v, odooUrl, typeLibelle }) {
-  if (v.manuelle) return <>{v.reference}<div className="muted small">Achat hors Odoo</div></>
+function DocumentVente({ v, typeLibelle, lien }) {
+  const { odoo, odooUrl } = useApp()
+  if (v.manuelle) return <>{v.reference}<div className="muted small">{odoo ? 'Achat hors Odoo' : 'Achat déclaré'}</div></>
+  if (v.importee) return <>{v.reference}<div className="muted small">{typeLibelle} importée</div></>
+  if (!lien) return <>{v.reference}<div className="muted small">{typeLibelle}</div></>
   return <>{odooUrl ? <a href={`${odooUrl}/web#id=${v.odoo_id}&model=${v.odoo_modele}&view_type=form`} target="_blank" rel="noreferrer">{v.reference}</a> : v.reference}<div className="muted small">{typeLibelle}</div></>
 }
 
@@ -54,17 +58,26 @@ export default function Clients({ path, params }) {
 function Liste() {
   const can = useCan()
   const form = useFormulaire('clients')
+  const { odoo, agences } = useApp()
   const [f, set] = useFilters({})
+  const [importer, setImporter] = useState(false)
   const { data, error, loading, reload } = useApi(`clients${qs(f)}`)
   return (
     <>
       <PageHead title="Clients" subtitle="Clients amenés par les conducteurs (attribution 12 mois)">
         {can('clients.exporter') && <a className="btn btn-ghost" href={exportUrl('clients', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
+        {can('clients.importer') && <Button variant="ghost" icon="upload" onClick={() => setImporter(true)}>Importer</Button>}
       </PageHead>
+      {importer && <ImportModal titre="Importer des clients" url="clients/import" nomModele="modele_clients.csv" onClose={() => setImporter(false)} onDone={reload}
+        modele={[['Nom', 'Prénom', 'Téléphone', 'Quartier', 'Code agence', ...form.colonnes.map(c => c.label)], ['RABE', 'Marie', '034 11 222 33', 'Analakely', agences[0]?.code || 'TNR', ...form.colonnes.map(() => '')]]}
+        colonnes={[['Téléphone', 'obligatoire ; un téléphone déjà connu met à jour le client, sinon le client est créé'], ['Nom', 'obligatoire pour un nouveau client'], ['Prénom, Quartier', 'facultatifs'],
+          ['Code agence', 'obligatoire pour un nouveau client (code ou nom de l’agence)'], ['Champs ajoutés', 'une colonne par champ ajouté dans Personnalisation, avec son nom exact']]}
+        note="Le conducteur attributaire ne change pas par import : il vient toujours des fiches de suivi. Pour importer les ventes de ces clients, utilisez ensuite « Importer » dans Ventes."
+        resultat={r => `${r.creer} client(s) créé(s), ${r.modifier} mis à jour.`} />}
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Nom, téléphone, quartier, code conducteur" />
         <Select value={f.attribution} onChange={v => set('attribution', v)} options={{ active: 'Attribution en cours', libre: 'Sans attribution' }} placeholder="Toutes attributions" />
-        <Select value={f.odoo} onChange={v => set('odoo', v)} options={{ synchronise: 'Envoyé à Odoo', en_attente: 'En attente', erreur: 'Erreur Odoo' }} placeholder="Odoo : tous" />
+        {odoo && <Select value={f.odoo} onChange={v => set('odoo', v)} options={{ synchronise: 'Envoyé à Odoo', en_attente: 'En attente', erreur: 'Erreur Odoo' }} placeholder="Odoo : tous" />}
         <AgenceSelect value={f.agence} onChange={v => set('agence', v)} />
       </Toolbar>
       <ErrorBox error={error} onRetry={reload} />
@@ -75,8 +88,8 @@ function Liste() {
             { label: 'Quartier', champ: 'clients.quartier', render: r => r.quartier || '—' }, { label: 'Agence', key: 'agence' },
             { label: 'Conducteur', render: r => r.conducteur_code || '—' },
             { label: "Fin d'attribution", render: r => dateFr(r.attribution_fin, false) }, { label: 'Visites', key: 'visites', num: true }, ...form.colonnes,
-            { label: 'Odoo', render: r => <Badge statut={r.odoo_statut}>{{ synchronise: 'Envoyé', en_attente: 'En attente', erreur: 'Erreur' }[r.odoo_statut]}</Badge> },
-          ]} />
+            odoo && { label: 'Odoo', render: r => <Badge statut={r.odoo_statut}>{{ synchronise: 'Envoyé', en_attente: 'En attente', erreur: 'Erreur' }[r.odoo_statut]}</Badge> },
+          ].filter(Boolean)} />
         )}
       </Card>
       <Pagination data={data} onPage={p => set('page', p)} />
@@ -85,7 +98,8 @@ function Liste() {
 }
 
 function FicheClient({ id }) {
-  const { ref, toast } = useApp()
+  const { ref, toast, odoo } = useApp()
+  const horsOdoo = odoo ? ' (hors Odoo)' : ''
   const can = useCan()
   const form = useFormulaire('clients')
   const formAchat = useFormulaire('achats')
@@ -106,18 +120,18 @@ function FicheClient({ id }) {
       <PageHead title={nomComplet(c.nom, c.prenom)} subtitle={`${tel(c.telephone)} — ${c.agence}`} back="/clients">
         {can('fiches.creer') && c.conducteur_id && <Button icon="shopping_cart" onClick={ouvrirAchat} disabled={!fichesAchat.length || !validateur}
           title={!validateur ? 'Aucun validateur des ventes paramétré pour cette agence (Réglages › Agences)'
-            : fichesAchat.length ? 'Vente conclue sans document Odoo : à faire valider par le validateur de l’agence' : 'Aucune visite validée de ce client avec son conducteur attributaire'}>Déclarer un achat (hors Odoo)</Button>}
+            : fichesAchat.length ? `Vente conclue${odoo ? ' sans document Odoo' : ''} : à faire valider par le validateur de l’agence` : 'Aucune visite validée de ce client avec son conducteur attributaire'}>Déclarer un achat{horsOdoo}</Button>}
         {can('clients.modifier') && <Button variant="ghost" icon="edit" onClick={() => setEdit({ nom: c.nom, prenom: c.prenom || '', quartier: c.quartier || '', perso: c.perso })}>Modifier</Button>}
-        {can('ventes.synchroniser') && c.odoo_statut !== 'synchronise' && <Button variant="ghost" icon="sync" busy={busy === 'o'} onClick={() => run('o', () => post(`clients/${c.id}/odoo`), 'Client envoyé vers Odoo.', reload)}>Envoyer vers Odoo</Button>}
+        {odoo && can('ventes.synchroniser') && c.odoo_statut !== 'synchronise' && <Button variant="ghost" icon="sync" busy={busy === 'o'} onClick={() => run('o', () => post(`clients/${c.id}/odoo`), 'Client envoyé vers Odoo.', reload)}>Envoyer vers Odoo</Button>}
       </PageHead>
-      {c.odoo_statut === 'erreur' && <Info tone="rouge" icon="sync_problem">Envoi vers Odoo en échec : {c.odoo_erreur}</Info>}
+      {odoo && c.odoo_statut === 'erreur' && <Info tone="rouge" icon="sync_problem">Envoi vers Odoo en échec : {c.odoo_erreur}</Info>}
       {ventes.some(v => v.manuelle && v.etat === 'draft') && (ventes.some(v => v.peut_valider && v.etat === 'draft')
-        ? <Info tone="orange" icon="hourglass_top">Un achat hors Odoo attend votre validation : bouton « Valider » dans le tableau « Ventes » ci-dessous.</Info>
-        : <Info icon="hourglass_top">Un achat hors Odoo attend la validation de {validateur?.nom || 'du validateur de l’agence'}.</Info>)}
+        ? <Info tone="orange" icon="hourglass_top">Un achat{horsOdoo} attend votre validation : bouton « Valider » dans le tableau « Ventes » ci-dessous.</Info>
+        : <Info icon="hourglass_top">Un achat{horsOdoo} attend la validation de {validateur?.nom || 'du validateur de l’agence'}.</Info>)}
       <div className="grid-2">
         <Card title="Client">
           <DL items={[form.ligne('telephone', 'Téléphone', tel(c.telephone)), form.ligne('quartier', 'Quartier', c.quartier), ...form.lignes(c.perso), ['Agence', c.agence], ['Créé le', dateFr(c.created_at)],
-            ['Contact Odoo', c.odoo_partenaire_id ? `#${c.odoo_partenaire_id}` : '—'], ['Dernier envoi Odoo', dateFr(c.odoo_synchronise_le)]]} />
+            ...(odoo ? [['Contact Odoo', c.odoo_partenaire_id ? `#${c.odoo_partenaire_id}` : '—'], ['Dernier envoi Odoo', dateFr(c.odoo_synchronise_le)]] : [])]} />
         </Card>
         <Card title="Attribution">
           {c.conducteur_id ? <DL items={[['Conducteur', <Link key="c" to={`/conducteurs/${c.conducteur_id}`}>{c.conducteur_code} — {nomComplet(c.conducteur_nom, c.conducteur_prenom)}</Link>],
@@ -148,9 +162,9 @@ function FicheClient({ id }) {
         </Modal>
       )}
       {achat && (
-        <Modal title="Déclarer un achat hors Odoo" onClose={() => setAchat(null)} footer={<><Button variant="ghost" onClick={() => setAchat(null)}>Annuler</Button>
+        <Modal title={`Déclarer un achat${horsOdoo}`} onClose={() => setAchat(null)} footer={<><Button variant="ghost" onClick={() => setAchat(null)}>Annuler</Button>
           <Button icon="send" busy={busy === 'achat'} onClick={declarerAchat} disabled={!achat.fiche_suivi_id || !achat.montant || !achat.commentaire.trim()}>Envoyer pour validation</Button></>}>
-          <Info icon="info">La vente est conclue mais aucune facture n’arrive d’Odoo. L’achat sera soumis à <b>{validateur?.nom}</b>, validateur des ventes de l’agence.
+          <Info icon="info">{odoo ? 'La vente est conclue mais aucune facture n’arrive d’Odoo. ' : ''}L’achat sera soumis à <b>{validateur?.nom}</b>, validateur des ventes de l’agence.
             Une fois validé, il compte comme une facture encaissée : la commission du conducteur <b>{c.conducteur_code}</b> est calculée selon le barème
             (ce qui est déjà accordé est déduit) et créditée aussitôt sur son compte.</Info>
           <Field champ="achats.fiche_suivi_id" label="Visite à l’origine de l’achat" required>
@@ -165,7 +179,7 @@ function FicheClient({ id }) {
             <Input type="date" value={achat.date} max={aujourdhui()} onChange={v => setAchat({ ...achat, date: v })} />
           </Field>
           <Field champ="achats.reference" label="Référence (bon de livraison, ticket de caisse…)" hint="Facultatif : un numéro MAN-xxxxx est attribué sinon."><Input value={achat.reference} onChange={v => setAchat({ ...achat, reference: v })} /></Field>
-          <Field champ="achats.commentaire" label="Justification" required hint="Pourquoi la vente n’apparaît pas dans Odoo."><Textarea value={achat.commentaire} onChange={v => setAchat({ ...achat, commentaire: v })} maxLength={200} /></Field>
+          <Field champ="achats.commentaire" label="Justification" required hint={odoo ? 'Pourquoi la vente n’apparaît pas dans Odoo.' : 'Ce qui prouve la vente (ticket, bon de livraison, vendeur…).'}><Textarea value={achat.commentaire} onChange={v => setAchat({ ...achat, commentaire: v })} maxLength={200} /></Field>
           <ChampsAjoutes entite="achats" value={achat.perso} onChange={perso => setAchat({ ...achat, perso })} />
         </Modal>
       )}
@@ -174,7 +188,8 @@ function FicheClient({ id }) {
 }
 
 function Ventes() {
-  const { ref, odooUrl } = useApp()
+  const { ref, odoo } = useApp()
+  const [importer, setImporter] = useState(false)
   const formAchat = useFormulaire('achats')
   const can = useCan()
   const [f, set] = useFilters({})
@@ -182,13 +197,14 @@ function Ventes() {
   const { data, error, loading, reload } = useApi(`ventes${qs(f)}`)
   return (
     <>
-      <PageHead title="Ventes" subtitle="Devis, commandes et factures venus d’Odoo, et achats hors Odoo">
+      <PageHead title="Ventes" subtitle={odoo ? 'Devis, commandes et factures venus d’Odoo, et achats hors Odoo' : 'Achats déclarés dans l’application et leur validation'}>
         {can('ventes.exporter') && <a className="btn btn-ghost" href={exportUrl('ventes', f)}><Icon name="download" size={18} /> Export Excel (CSV)</a>}
-        {can('ventes.synchroniser') && <Button icon="sync" busy={busy === 's'} onClick={() => run('s', () => post('odoo/synchroniser'), r => `${r.elements} document(s) importé(s), ${r.clients_envoyes} client(s) envoyé(s)${r.erreurs ? `, ${r.erreurs} erreur(s)` : ''}.`, reload)}>Synchroniser maintenant</Button>}
+        {can('ventes.importer') && <Button variant="ghost" icon="upload" onClick={() => setImporter(true)}>Importer</Button>}
+        {odoo && can('ventes.synchroniser') && <Button icon="sync" busy={busy === 's'} onClick={() => run('s', () => post('odoo/synchroniser'), r => `${r.elements} document(s) importé(s), ${r.clients_envoyes} client(s) envoyé(s)${r.erreurs ? `, ${r.erreurs} erreur(s)` : ''}.`, reload)}>Synchroniser maintenant</Button>}
       </PageHead>
       <Toolbar>
         <SearchBox value={f.q} onChange={v => set('q', v)} placeholder="Référence, client, téléphone, code conducteur" />
-        <Select value={f.origine} onChange={v => set('origine', v)} options={{ odoo: 'Odoo', manuel: 'Hors Odoo', a_approuver: 'Hors Odoo à valider' }} placeholder="Toutes origines" />
+        <Select value={f.origine} onChange={v => set('origine', v)} options={odoo ? { odoo: 'Odoo', manuel: 'Hors Odoo', a_approuver: 'Hors Odoo à valider', import: 'Importées' } : { a_approuver: 'À valider', manuel: 'Achats déclarés', import: 'Importées' }} placeholder={odoo ? 'Toutes origines' : 'Toutes les ventes'} />
         <PlusFiltres valeurs={{ type: f.type, paiement: f.paiement, agence: f.agence, du: f.du, au: f.au }} onEffacer={set}>
           <Select value={f.type} onChange={v => set('type', v)} options={ref.TYPES_VENTE} placeholder="Tous les documents" />
           <Select value={f.paiement} onChange={v => set('paiement', v)} options={ref.ETATS_PAIEMENT} placeholder="Tous paiements" />
@@ -199,8 +215,8 @@ function Ventes() {
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
         {loading && !data ? <Loading /> : (
-          <DataTable rows={data?.rows} empty="Aucune vente importée." columns={[
-            { label: 'Document', render: v => <DocumentVente v={v} odooUrl={odooUrl} typeLibelle={ref.TYPES_VENTE[v.type]} /> },
+          <DataTable rows={data?.rows} empty={odoo ? 'Aucune vente importée.' : 'Aucune vente.'} columns={[
+            { label: 'Document', render: v => <DocumentVente v={v} lien typeLibelle={ref.TYPES_VENTE[v.type]} /> },
             { label: 'Date', render: v => dateFr(v.date_document, false) },
             { label: 'Client', render: v => <Link to={`/clients/${v.client_id}`}>{nomComplet(v.client_nom, v.client_prenom)}</Link> },
             { label: 'Fiche', render: v => (v.fiche_suivi_id ? <Link to={`/fiches/${v.fiche_suivi_id}`}>{v.fiche}</Link> : '—') },
@@ -213,6 +229,12 @@ function Ventes() {
         )}
       </Card>
       <Pagination data={data} onPage={p => set('page', p)} />
+      {importer && <ImportModal titre="Importer des ventes de clients" url="ventes/import" nomModele="modele_ventes.csv" onClose={() => setImporter(false)} onDone={reload}
+        modele={[['Référence', 'Téléphone client', 'Date', 'Montant', 'Reste dû', 'Niveau', 'Type'], ['FAC-2026-0001', '034 11 222 33', '15/12/2026', '850000', '0', 'Matelas haut de gamme', 'Facture']]}
+        colonnes={[['Référence', 'obligatoire ; une référence déjà présente pour ce client est ignorée'], ['Téléphone client', 'obligatoire ; le client doit déjà exister (importez d’abord les clients)'],
+          ['Montant', 'obligatoire, en ariary'], ['Date', 'JJ/MM/AAAA'], ['Reste dû', 'facultatif, 0 par défaut'], ['Niveau', 'Entrée de gamme, Coussins ou Matelas haut de gamme'], ['Type', 'Facture (par défaut), Devis, Commande ou Avoir']]}
+        note="Les ventes importées sont un historique : elles s’affichent sur la fiche du client et dans cette liste, mais ne créent aucune commission et ne comptent pas dans le chiffre d’affaires. Pour payer un conducteur sur un achat, utilisez « Déclarer un achat » sur la fiche du client."
+        resultat={r => `${r.creer} vente(s) importée(s)${r.ignorer ? `, ${r.ignorer} déjà présente(s)` : ''}.`} />}
     </>
   )
 }

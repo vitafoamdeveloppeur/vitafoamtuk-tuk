@@ -4,6 +4,17 @@ import { couleur, lib } from '../lib/format.js'
 import { navigate } from '../lib/router.js'
 import { iconClass } from '../lib/icons.js'
 
+// ---------------------------------------------------------------- pied de page commun
+export function PiedPage({ className = '' }) {
+  return (
+    <footer className={`pied-page ${className}`}>
+      <span>© {new Date().getFullYear()} Développé par <b>Gerald</b></span>
+      <span className="pied-sep" aria-hidden="true">·</span>
+      <span>Tous droits réservés à <b>Vitafoam MG</b></span>
+    </footer>
+  )
+}
+
 // ---------------------------------------------------------------- contexte de l'application
 export const AppContext = createContext(null)
 export const useApp = () => useContext(AppContext)
@@ -109,8 +120,9 @@ export function Tabs({ tabs, value, onChange }) {
 /** Onglets de navigation entre pages (ex. Rémunération = Commissions + Paiements) */
 export function PageTabs({ tabs, current }) {
   const can = useCan()
-  const pages = useApp().perso?.pages || {}
-  const visibles = tabs.filter(t => (!t.droit || can(t.droit)) && !(pages[t.to]?.masquee && t.to !== current))
+  const { perso, odoo } = useApp()
+  const pages = perso?.pages || {}
+  const visibles = tabs.filter(t => (!t.droit || can(t.droit)) && (odoo || !t.odoo) && !(pages[t.to]?.masquee && t.to !== current))
   if (visibles.length < 2) return null
   return (
     <div className="tabs page-tabs">
@@ -252,6 +264,22 @@ export function PromptModal({ title, label, confirm = 'Confirmer', onSubmit, onC
     <Modal title={title} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Annuler</Button><Button variant={danger ? 'danger' : 'primary'} busy={busy} onClick={go}>{confirm}</Button></>}>
       <ErrorBox error={err} />
       <Field label={label} required={required}><Textarea value={v} onChange={setV} autoFocus /></Field>
+    </Modal>
+  )
+}
+
+/** Demande de confirmation avant une action (archiver, supprimer…) */
+export function ConfirmModal({ title, children, confirm = 'Confirmer', danger, onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  const go = async () => {
+    setBusy(true)
+    try { await onConfirm(); onClose() } catch (e) { setErr(e) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={title} onClose={onClose} footer={<><Button variant="ghost" onClick={onClose}>Annuler</Button><Button variant={danger ? 'danger' : 'primary'} busy={busy} onClick={go}>{confirm}</Button></>}>
+      <ErrorBox error={err} />
+      {children}
     </Modal>
   )
 }
