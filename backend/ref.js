@@ -59,7 +59,7 @@ export const MODULES = {
   historique: ['Historique', ['lire', 'exporter']],
   rapports: ['Rapports', ['lire', 'exporter']],
   comptes_rendus: ['Comptes-rendus', ['lire', 'valider']],
-  agences: ['Agences', ['lire', 'creer', 'modifier']],
+  agences: ['Agences', ['lire', 'creer', 'modifier', 'exporter', 'importer']],
   utilisateurs: ['Utilisateurs', ['lire', 'creer', 'modifier', 'exporter', 'importer']],
   roles: ['Rôles et droits', ['lire', 'modifier']],
   parametres: ['Paramètres (barème, Odoo, e-mails)', ['lire', 'modifier']],

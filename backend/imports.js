@@ -10,6 +10,7 @@ import { NIVEAUX_PRODUIT, TYPES_VENTE } from './ref.js'
 import { roles, saveUser, assertCan, listUsers } from './auth.js'
 import * as Perso from './perso.js'
 import { audit } from './journal.js'
+import * as Agences from './agences.js'
 
 const MAX_LIGNES = 5000
 
@@ -284,5 +285,81 @@ export async function importerVentes(req, current, texte, appliquer) {
     }
   })
   await audit(req, current, 'importer', 'ventes', '', `${r.creer} vente(s) importée(s), ${r.ignorer} déjà présente(s)`)
+  return r
+}
+
+// ---------------------------------------------------------------- agences
+/**
+ * Agences reconnues par leur code (3 lettres). Case absente ou vide : valeur gardée.
+ * Responsables et validateurs : e-mails séparés par des virgules ; colonne absente = liste inchangée, case vide = liste vidée.
+ */
+export async function importerAgences(req, current, texte, appliquer) {
+  assertCan(current, 'agences.importer')
+  const { cles, rows } = lireCsv(texte)
+  exiger(cles, ['code', 'code_agence'], 'Code')
+  const existantes = new Map((await query('SELECT * FROM agences')).map(a => [a.code, a]))
+  const pers = await Agences.personnes([...existantes.values()].map(a => a.id))
+  const actifs = new Map((await query('SELECT id, email FROM utilisateurs WHERE actif = 1 AND supprime_le IS NULL')).map(u => [u.email.toLowerCase(), u.id]))
+  const lireEmails = (txt, libelle) => {
+    if (txt === undefined) return undefined
+    const ids = String(txt).split(/\s*[,;|\s]\s*/).filter(Boolean).map(e => {
+      const id = actifs.get(e.toLowerCase())
+      if (!id) throw regle(`${libelle} : aucun utilisateur actif avec l’e-mail « ${e} ».`)
+      return id
+    })
+    if (ids.length > 20) throw regle(`${libelle} : 20 personnes au maximum.`)
+    return [...new Set(ids)]
+  }
+  const vus = new Set()
+  const lignes = []
+  for (const { numero, v, brut } of rows) {
+    const l = { numero }
+    try {
+      const code = String(col(v, 'code', 'code_agence') || '').trim().toUpperCase()
+      if (!/^[A-Z0-9]{3}$/.test(code)) throw regle(`Code absent ou invalide : « ${code} » (3 lettres ou chiffres).`)
+      if (vus.has(code)) throw regle('Code présent deux fois dans le fichier.')
+      vus.add(code)
+      const ex = existantes.get(code)
+      if (ex && !current.agenceIds.includes(ex.id)) throw regle('Cette agence est hors de vos agences.')
+      if (ex && !current.droits.includes('agences.modifier')) throw regle('Vous n’avez pas le droit de modifier les agences.')
+      if (!ex && !current.droits.includes('agences.creer')) throw regle('Vous n’avez pas le droit de créer des agences.')
+      // case absente ou vide : valeur actuelle gardée (comme l'import des utilisateurs)
+      const garde = (cleCsv, champ, ...autres) => { const x = col(v, cleCsv, ...autres); return x ? x : ex?.[champ] ?? null }
+      const statutTxt = col(v, 'statut')
+      const corps = {
+        code, nom: garde('nom', 'nom', 'nom_agence'), ville: garde('ville', 'ville'), adresse: garde('adresse', 'adresse'), telephone: garde('telephone', 'telephone', 'tel'),
+        horaires: garde('horaires', 'horaires'), odoo_nom: garde('nom_dans_odoo', 'odoo_nom', 'odoo_nom'),
+        statut: statutTxt === undefined || statutTxt === '' ? ex?.statut || 'active' : /ferm/i.test(statutTxt) ? 'fermee' : 'active',
+      }
+      if (!corps.nom) throw regle('Nom absent (obligatoire pour une nouvelle agence).')
+      const champs = Agences.lireChamps(corps)
+      const resp = lireEmails(col(v, 'responsables', 'responsable'), 'Responsables') ?? (pers.responsables[ex?.id] || []).map(x => x.id)
+      const valid = lireEmails(col(v, 'validateurs_des_ventes', 'validateurs', 'validateur_des_ventes', 'validateur'), 'Validateurs des ventes') ?? (pers.validateurs[ex?.id] || []).map(x => x.id)
+      const perso = await Perso.controler('agences', null, await Perso.depuisCsv('agences', brut), ex?.id || null)
+      const avant = ex ? JSON.stringify([ex.nom, ex.ville, ex.adresse, ex.telephone, ex.horaires, ex.odoo_nom, ex.statut, (pers.responsables[ex.id] || []).map(x => x.id).sort(), (pers.validateurs[ex.id] || []).map(x => x.id).sort()]) : ''
+      const apres = JSON.stringify([champs.nom, champs.ville, champs.adresse, champs.telephone, champs.horaires, champs.odoo_nom, champs.statut, [...resp].sort(), [...valid].sort()])
+      Object.assign(l, { action: !ex ? 'creer' : avant !== apres || perso.length ? 'modifier' : 'ignorer', id: ex?.id, champs, resp, valid, perso,
+        resume: `${code} — ${champs.nom}${champs.statut === 'fermee' ? ' (fermée)' : ''} · ${resp.length} responsable(s), ${valid.length} validateur(s)` })
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e
+      l.erreur = e.message
+    }
+    lignes.push(l)
+  }
+  const r = rapport(lignes, appliquer)
+  if (!r.applique) return r
+  const COLS = ['nom', 'code', 'ville', 'adresse', 'telephone', 'horaires', 'statut', 'odoo_nom']
+  await transaction(async conn => {
+    for (const l of lignes.filter(x => x.action !== 'ignorer')) {
+      if (l.action === 'creer') {
+        l.id = (await execute(`INSERT INTO agences (${COLS.join(', ')}, created_at) VALUES (${COLS.map(() => '?').join(', ')}, ?)`, [...COLS.map(k => l.champs[k]), now()], conn)).insertId
+      } else {
+        await execute(`UPDATE agences SET ${COLS.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, [...COLS.map(k => l.champs[k]), now(), l.id], conn)
+      }
+      await Agences.enregistrerPersonnes(l.id, l.resp, l.valid, conn)
+      await Perso.ecrire(l.id, l.perso, { conn })
+    }
+  })
+  await audit(req, current, 'importer', 'agences', '', `${r.creer} créée(s), ${r.modifier} mise(s) à jour`)
   return r
 }

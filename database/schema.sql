@@ -542,3 +542,23 @@ INSERT IGNORE INTO modeles_email (cle, libelle, sujet, corps, variables) VALUES
   ('inscription_a_valider', 'Inscription de conducteur à valider (Validateur)', 'Inscription de {conducteur} à valider — {agence}',
    '{conducteur} ({vehicule}, {telephone}) demande à devenir conducteur partenaire de l''agence {agence}.\n\nMerci d''approuver ou de refuser son inscription dans Conducteurs › Inscriptions.',
    '{conducteur} {telephone} {agence} {vehicule}');
+
+-- Plusieurs responsables et plusieurs validateurs des ventes par agence
+-- (remplacent agences.responsable_id et agences.validateur_vente_id, repris à la migration puis vidés)
+CREATE TABLE IF NOT EXISTS agence_responsables (
+  agence_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (agence_id, user_id),
+  KEY idx_ar_user (user_id),
+  CONSTRAINT fk_ar_agence FOREIGN KEY (agence_id) REFERENCES agences(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ar_user FOREIGN KEY (user_id) REFERENCES utilisateurs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS agence_validateurs (
+  agence_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (agence_id, user_id),
+  KEY idx_av_user (user_id),
+  CONSTRAINT fk_av_agence FOREIGN KEY (agence_id) REFERENCES agences(id) ON DELETE CASCADE,
+  CONSTRAINT fk_av_user FOREIGN KEY (user_id) REFERENCES utilisateurs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

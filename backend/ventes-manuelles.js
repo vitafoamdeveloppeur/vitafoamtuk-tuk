@@ -4,7 +4,7 @@
  * Circuit :
  *  1. Un utilisateur de l'agence déclare l'achat depuis la fiche du client → vente « en attente d'approbation »
  *     (odoo_modele = 'manuel', etat = 'draft') : aucune commission.
- *  2. Le validateur des ventes paramétré pour l'agence (agences.validateur_vente_id), ou un super administrateur, la valide ou la refuse.
+ *  2. Un des validateurs des ventes de l'agence (table agence_validateurs, plusieurs possibles), ou un super administrateur, la valide ou la refuse.
  *  3. À l'approbation, la vente devient une facture encaissée (posted / paid) : le moteur de commissions la traite
  *     exactement comme une facture Odoo payée (barème par niveau, délai d'achat, déduction de ce qui est déjà accordé,
  *     puis crédit immédiat du conducteur : ses commissions de cette visite passent à « validée », prêtes à être payées).
@@ -19,15 +19,25 @@ import { evenement, liensFiche } from './journal.js'
 import { envoyerModele } from './mail.js'
 import * as Fiches from './fiches.js'
 import * as Commissions from './commissions.js'
+import * as Agences from './agences.js'
 
 export const MODELE_MANUEL = 'manuel'
 
-/** Validateur des ventes hors Odoo de l'agence (null s'il n'est pas paramétré ou inactif) */
-export const validateurAgence = (agenceId, conn) => queryOne(`SELECT u.id, u.nom, u.email FROM agences a JOIN utilisateurs u ON u.id = a.validateur_vente_id
-  WHERE a.id = ? AND u.actif = 1`, [agenceId], conn)
+/**
+ * Validateurs des ventes hors Odoo de l'agence, regroupés : { ids, nom (« A, B »), emails } — null s'il n'y en a aucun d'actif
+ */
+export async function validateurAgence(agenceId, conn) {
+  const l = await Agences.validateurs(agenceId, conn)
+  if (!l.length) return null
+  return { id: l[0].id, ids: l.map(x => x.id), nom: l.length > 1 ? `${l.slice(0, -1).map(x => x.nom).join(', ')} ou ${l.at(-1).nom}` : l[0].nom, emails: l.map(x => x.email).filter(Boolean) }
+}
 
-/** Le validateur de l'agence traite ses achats hors Odoo ; le super administrateur ceux de toutes les agences */
-export const peutValider = (user, validateurId) => user.role === 'super-admin' || (!!validateurId && validateurId === user.id)
+/** Un validateur de l'agence traite ses achats hors Odoo ; le super administrateur ceux de toutes les agences */
+export function peutValider(user, validateurs) {
+  if (user.role === 'super-admin') return true
+  const ids = Array.isArray(validateurs) ? validateurs : typeof validateurs === 'string' ? validateurs.split(',').map(Number) : validateurs ? [validateurs] : []
+  return ids.includes(user.id)
+}
 
 /** Règles qu'une vente hors Odoo doit respecter, contrôlées à la déclaration puis de nouveau à l'approbation */
 async function controlerFiche(client, fiche, date) {
@@ -78,7 +88,7 @@ export async function declarer(clientId, body, user) {
     return { id, reference: ref, validateur, agence: fiche.agence, client: [client.nom, client.prenom].filter(Boolean).join(' '), montant }
   })
 
-  await envoyerModele('vente_a_approuver', [res.validateur.email], {
+  await envoyerModele('vente_a_approuver', res.validateur.emails, {
     reference: res.reference, montant: ariary(res.montant), client: res.client, agence: res.agence, declarant: user.nom,
   }).catch(e => console.error('[mail]', e.message))
   return { id: res.id, reference: res.reference, validateur: res.validateur.nom }
@@ -90,9 +100,9 @@ async function chargerPourValidateur(venteId, user, conn) {
   if (!vente) throw new ApiError(404, 'Vente introuvable.')
   if (vente.odoo_modele !== MODELE_MANUEL) throw regle("Cette vente vient d'Odoo : elle se gère dans Odoo.")
   const validateur = await validateurAgence(vente.agence_id, conn)
-  if (!peutValider(user, validateur?.id)) {
+  if (!peutValider(user, validateur?.ids)) {
     if (!validateur) throw regle("Aucun validateur des ventes hors Odoo n'est paramétré pour cette agence (Réglages › Agences).")
-    throw new ApiError(403, `Seul ${validateur.nom}, validateur des ventes de cette agence, ou un super administrateur peut traiter cet achat.`)
+    throw new ApiError(403, `Seul ${validateur.nom} (validateur${validateur.ids.length > 1 ? 's' : ''} des ventes de cette agence) ou un super administrateur peut traiter cet achat.`)
   }
   const fiche = vente.fiche_suivi_id ? await queryOne('SELECT * FROM fiches_suivi WHERE id = ?', [vente.fiche_suivi_id], conn) : null
   return { vente, fiche, lignes: parseJson(vente.lignes, []) || [] }

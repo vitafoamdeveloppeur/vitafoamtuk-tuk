@@ -51,14 +51,14 @@ export async function indicateurs(agenceIds, debut, fin, type = null) {
   }
 }
 
-/** userId : les achats hors Odoo ne sont signalés qu'au validateur de l'agence et aux super administrateurs */
+/** userId : les achats hors Odoo ne sont signalés qu'aux validateurs de l'agence et aux super administrateurs */
 export async function actionsEnAttente(agenceIds, userId) {
   const l = inList(agenceIds)
   const c = async (sql) => n((await queryOne(sql, agenceIds)).n)
   return {
     fiches_a_valider: await c(`SELECT COUNT(*) AS n FROM fiches_suivi WHERE agence_id IN (${l}) AND statut = 'enregistree'`),
     commissions_a_valider: await c(`SELECT COUNT(*) AS n FROM commissions WHERE agence_id IN (${l}) AND statut = 'a_valider'`),
-    ventes_a_approuver: n((await queryOne(`SELECT COUNT(*) AS n FROM ventes v JOIN agences a ON a.id = v.agence_id WHERE v.agence_id IN (${l}) AND v.odoo_modele = 'manuel' AND v.etat = 'draft' AND (a.validateur_vente_id = ? OR EXISTS (SELECT 1 FROM utilisateurs u WHERE u.id = ? AND u.role = 'super-admin'))`, [...agenceIds, userId, userId])).n),
+    ventes_a_approuver: n((await queryOne(`SELECT COUNT(*) AS n FROM ventes v JOIN agences a ON a.id = v.agence_id WHERE v.agence_id IN (${l}) AND v.odoo_modele = 'manuel' AND v.etat = 'draft' AND (EXISTS (SELECT 1 FROM agence_validateurs av WHERE av.agence_id = v.agence_id AND av.user_id = ?) OR EXISTS (SELECT 1 FROM utilisateurs u WHERE u.id = ? AND u.role = 'super-admin'))`, [...agenceIds, userId, userId])).n),
     commissions_a_payer: await c(`SELECT COUNT(*) AS n FROM commissions WHERE agence_id IN (${l}) AND statut = 'validee' AND paiement_id IS NULL AND montant > 0`),
     demandes_paiement: await c(`SELECT COUNT(*) AS n FROM demandes_paiement d JOIN conducteurs ct ON ct.id = d.conducteur_id WHERE ct.agence_id IN (${l}) AND d.statut = 'en_attente'`),
     inscriptions: await c(`SELECT COUNT(*) AS n FROM inscriptions_conducteurs WHERE agence_id IN (${l}) AND statut = 'en_attente'`),

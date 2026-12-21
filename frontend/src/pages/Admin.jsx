@@ -9,6 +9,7 @@ import {
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
 import Personnalisation from './Personnalisation.jsx'
 import ImportModal from '../components/Import.jsx'
+import SuppressionModal, { estSuperAdmin } from '../components/Suppression.jsx'
 
 
 export default function Admin({ path, params }) {
@@ -23,31 +24,63 @@ export default function Admin({ path, params }) {
 // ---------------------------------------------------------------- agences
 function Agences() {
   const can = useCan()
+  const { odoo, reloadRef } = useApp()
   const [edit, setEdit] = useState(null)
+  const [importer, setImporter] = useState(false)
   const { data, error, loading, reload } = useApi('agences')
   return (
     <>
-      <PageHead title="Agences" subtitle="Coordonnées, responsable et validateur des ventes">
-        {can('agences.creer') && <Button icon="add" onClick={() => setEdit({ statut: 'active' })}>Nouvelle agence</Button>}
+      <PageHead title="Agences" subtitle="Coordonnées, responsables et validateurs des ventes">
+        {can('agences.exporter') && <a className="btn btn-ghost" href={exportUrl('agences', {})}><Icon name="download" size={18} /> Exporter (Excel CSV)</a>}
+        {can('agences.importer') && <Button variant="ghost" icon="upload" onClick={() => setImporter(true)}>Importer</Button>}
+        {can('agences.creer') && <Button icon="add" onClick={() => setEdit({ statut: 'active', responsables: [], validateurs: [] })}>Nouvelle agence</Button>}
       </PageHead>
       <ErrorBox error={error} onRetry={reload} />
       <Card pad={false}>
         {loading && !data ? <Loading /> : <DataTable rows={data} empty="Aucune agence : créez la première pour inscrire des conducteurs." onRow={a => navigate(`/agences/${a.id}`)} columns={[
           { label: 'Code', render: a => <b>{a.code}</b> }, { label: 'Agence', key: 'nom' }, { label: 'Ville', render: a => a.ville || '—' },
-          { label: 'Responsable', render: a => a.responsable || '—' }, { label: 'Conducteurs actifs', key: 'conducteurs_actifs', num: true },
+          { label: 'Responsables', render: a => a.responsable || '—' }, { label: 'Validateurs des ventes', render: a => a.validateur_vente || <span className="muted">Aucun</span> }, { label: 'Conducteurs actifs', key: 'conducteurs_actifs', num: true },
           { label: 'Visites du mois', key: 'visites_mois', num: true }, { label: 'Utilisateurs', key: 'utilisateurs', num: true },
           { label: 'Statut', render: a => <Badge statut={a.statut}>{a.statut === 'active' ? 'Active' : 'Fermée'}</Badge> },
           can('agences.modifier') && { label: '', render: a => <Button variant="ghost" icon="edit" onClick={() => setEdit(a)} /> },
         ].filter(Boolean)} />}
       </Card>
       {edit && <FormAgence agence={edit} onClose={() => setEdit(null)} onDone={reload} />}
+      {importer && <ImportModal titre="Importer des agences" url="agences/import" nomModele="modele_agences.csv" onClose={() => setImporter(false)} onDone={() => { reload(); reloadRef() }}
+        modele={[['Code', 'Nom', 'Ville', 'Adresse', 'Téléphone', 'Horaires', 'Statut', ...(odoo ? ['Nom dans Odoo'] : []), 'Responsables', 'Validateurs des ventes'],
+          ['TNR', 'Agence Antananarivo', 'Antananarivo', 'Analakely', '020 22 123 45', 'Lun-Sam 8h-18h', 'Active', ...(odoo ? [''] : []), 'responsable@vitafoam.mg', 'validateur1@vitafoam.mg, validateur2@vitafoam.mg']]}
+        colonnes={[['Code', 'obligatoire, 3 lettres ou chiffres ; un code déjà connu met à jour l’agence, sinon elle est créée'], ['Nom', 'obligatoire pour une nouvelle agence'],
+          ['Statut', '« Active » ou « Fermée »'], ['Responsables', 'e-mails d’utilisateurs actifs, séparés par des virgules'], ['Validateurs des ventes', 'e-mails d’utilisateurs actifs, séparés par des virgules'],
+          ['Ville, Adresse, Téléphone, Horaires', 'facultatifs']]}
+        note="Astuce : exportez la liste, corrigez-la dans Excel, puis réimportez-la. Une colonne absente ou une case vide ne change rien, sauf les cases Responsables et Validateurs : vides, elles retirent toutes les personnes. Les colonnes Conducteurs, Clients et Utilisateurs de l’export sont ignorées."
+        resultat={r => `${r.creer} agence(s) créée(s), ${r.modifier} mise(s) à jour.`} />}
     </>
+  )
+}
+
+/** Choix de plusieurs utilisateurs actifs : pastilles retirables + liste pour en ajouter */
+function ChoixPersonnes({ users, value = [], onChange, vide = '— aucun —' }) {
+  const actifs = users.filter(u => u.actif)
+  const choisis = value.map(id => actifs.find(u => u.id === id) || { id, nom: `#${id}` })
+  const restants = actifs.filter(u => !value.includes(u.id))
+  return (
+    <div className="choix-personnes">
+      {choisis.length ? (
+        <div className="chips">{choisis.map(u => (
+          <span key={u.id} className="chip on chip-retirable">{u.nom}
+            <button type="button" aria-label={`Retirer ${u.nom}`} title="Retirer" onClick={() => onChange(value.filter(x => x !== u.id))}><Icon name="close" size={14} /></button>
+          </span>))}
+        </div>
+      ) : <p className="muted small">{vide}</p>}
+      {restants.length > 0 && <Select value="" onChange={x => x && onChange([...value, Number(x)])} options={restants.map(u => ({ value: u.id, label: `${u.nom} — ${u.email}` }))} placeholder="+ Ajouter une personne…" />}
+    </div>
   )
 }
 
 function FormAgence({ agence, onClose, onDone }) {
   const { toast, reloadRef, odoo } = useApp()
-  const [v, setV] = useState({ ...agence, telephone: agence.telephone ? tel(agence.telephone) : '' })
+  const [v, setV] = useState({ ...agence, telephone: agence.telephone ? tel(agence.telephone) : '',
+    responsables: (agence.responsables || []).map(x => x.id), validateurs: (agence.validateurs || []).map(x => x.id) })
   const [users, setUsers] = useState([])
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -71,9 +104,11 @@ function FormAgence({ agence, onClose, onDone }) {
         <Field champ="agences.telephone" label="Téléphone"><Input value={v.telephone} onChange={x => set('telephone', x)} /></Field>
         <Field champ="agences.adresse" label="Adresse" className="span-2"><Input value={v.adresse} onChange={x => set('adresse', x)} /></Field>
         <Field champ="agences.horaires" label="Horaires"><Input value={v.horaires} onChange={x => set('horaires', x)} placeholder="Lun-Sam 8h-18h" /></Field>
-        <Field champ="agences.responsable_id" label="Responsable"><Select value={v.responsable_id ?? ''} onChange={x => set('responsable_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="—" /></Field>
-        <Field champ="agences.validateur_vente_id" label={odoo ? 'Validateur des ventes hors Odoo' : 'Validateur des ventes'} hint={`Cette personne valide les achats déclarés${odoo ? ' sans document Odoo' : ''}. Un super administrateur peut aussi les valider.`}>
-          <Select value={v.validateur_vente_id ?? ''} onChange={x => set('validateur_vente_id', x)} options={users.filter(u => u.actif).map(u => ({ value: u.id, label: u.nom }))} placeholder="— aucun —" />
+        <Field champ="agences.responsable_id" label="Responsables" className="span-2" hint="Plusieurs personnes possibles. Elles sont rattachées à l’agence.">
+          <ChoixPersonnes users={users} value={v.responsables} onChange={x => set('responsables', x)} vide="Aucun responsable." />
+        </Field>
+        <Field champ="agences.validateur_vente_id" label={odoo ? 'Validateurs des ventes hors Odoo' : 'Validateurs des ventes'} className="span-2" hint={`Chacune de ces personnes peut valider les achats déclarés${odoo ? ' sans document Odoo' : ''} ; toutes reçoivent l’e-mail. Un super administrateur peut aussi les valider.`}>
+          <ChoixPersonnes users={users} value={v.validateurs} onChange={x => set('validateurs', x)} vide="Aucun validateur : les achats ne pourront pas être déclarés." />
         </Field>
         {odoo && <Field champ="agences.odoo_nom" label="Nom dans Odoo" hint="Équipe ou entrepôt, facultatif"><Input value={v.odoo_nom} onChange={x => set('odoo_nom', x)} /></Field>}
         <Field champ="agences.statut" label="Statut"><Select value={v.statut} onChange={x => set('statut', x)} options={{ active: 'Active', fermee: 'Fermée' }} /></Field>
@@ -85,8 +120,9 @@ function FormAgence({ agence, onClose, onDone }) {
 
 function FicheAgence({ id }) {
   const can = useCan()
-  const { odoo } = useApp()
+  const { odoo, user } = useApp()
   const [edit, setEdit] = useState(false)
+  const [suppression, setSuppression] = useState(false)
   const form = useFormulaire('agences')
   const detail = useDetail({ agence: id })
   const { data, error, loading, reload } = useApi(`agences/${id}`)
@@ -98,6 +134,7 @@ function FicheAgence({ id }) {
       <PageHead title={a.nom} subtitle={`Code ${a.code}${a.ville ? ` — ${a.ville}` : ''}`} back="/agences">
         <Badge statut={a.statut}>{a.statut === 'active' ? 'Active' : 'Fermée'}</Badge>
         {can('agences.modifier') && <Button variant="ghost" icon="edit" onClick={() => setEdit(true)}>Modifier</Button>}
+        {estSuperAdmin(user) && <Button variant="ghost" className="btn-texte-danger" icon="delete" onClick={() => setSuppression(true)}>Supprimer</Button>}
       </PageHead>
       <div className="stats">
         <Stat label="Conducteurs actifs" onClick={detail('conducteurs')} value={i.conducteurs_actifs} hint={`${i.tuktuk_actifs} tuk-tuk · ${i.cyclo_actifs} cyclo`} />
@@ -106,7 +143,7 @@ function FicheAgence({ id }) {
         <Stat label="CA encaissé (mois)" onClick={detail('ca')} value={ariary(i.ca)} />
       </div>
       <div className="grid-2">
-        <Card title="Informations"><DL items={[form.ligne('adresse', 'Adresse', a.adresse), form.ligne('telephone', 'Téléphone', tel(a.telephone)), form.ligne('horaires', 'Horaires', a.horaires), form.ligne('responsable_id', 'Responsable', a.responsable), form.ligne('validateur_vente_id', odoo ? 'Validateur des ventes hors Odoo' : 'Validateur des ventes', a.validateur_vente || 'Non paramétré'), odoo && form.ligne('odoo_nom', 'Nom Odoo', a.odoo_nom), ...form.lignes(a.perso), ['Créée le', dateFr(a.created_at)]]} /></Card>
+        <Card title="Informations"><DL items={[form.ligne('adresse', 'Adresse', a.adresse), form.ligne('telephone', 'Téléphone', tel(a.telephone)), form.ligne('horaires', 'Horaires', a.horaires), form.ligne('responsable_id', 'Responsables', a.responsable || '—'), form.ligne('validateur_vente_id', odoo ? 'Validateurs des ventes hors Odoo' : 'Validateurs des ventes', a.validateur_vente || 'Non paramétré'), odoo && form.ligne('odoo_nom', 'Nom Odoo', a.odoo_nom), ...form.lignes(a.perso), ['Créée le', dateFr(a.created_at)]]} /></Card>
         <Card title="Utilisateurs rattachés" pad={false}><DataTable rows={utilisateurs} empty="Aucun utilisateur rattaché." columns={[{ label: 'Nom', render: x => <>{x.nom}{!x.actif && <> <Badge tone="gris">Archivé</Badge></>}</> }, { label: 'E-mail', key: 'email' }, { label: 'Rôle', key: 'role' }]} /></Card>
       </div>
       <Card title="Meilleurs conducteurs du mois" pad={false}>
@@ -115,6 +152,7 @@ function FicheAgence({ id }) {
           { label: 'Acheteurs', key: 'acheteurs', num: true }, { label: 'CA', num: true, render: r => ariary(r.ca) }]} />
       </Card>
       {edit && <FormAgence agence={a} onClose={() => setEdit(false)} onDone={reload} />}
+      {suppression && <SuppressionModal type="agence" id={a.id} onClose={() => setSuppression(false)} />}
     </>
   )
 }

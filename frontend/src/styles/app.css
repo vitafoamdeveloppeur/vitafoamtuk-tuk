@@ -743,3 +743,9 @@ label.btn.occupe { pointer-events: none; opacity: .7; }
 :root[data-theme="dark"] .btn-ghost.btn-texte-danger { color: #ff8389; }
 :root[data-theme="dark"] .btn-ghost.btn-texte-danger:hover:not(:disabled) { background: rgba(218, 30, 40, .16); color: #ffb3b8; }
 .liste-suppression { margin: 12px 0 16px; padding-left: 20px; line-height: 1.7; }
+
+/* ---------------------------------------------------------------- choix de plusieurs personnes (agences) */
+.choix-personnes { display: grid; gap: 8px; }
+.chip-retirable { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; cursor: default; }
+.chip-retirable button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r); background: none; color: inherit; cursor: pointer; }
+.chip-retirable button:hover { background: rgba(255, 255, 255, .2); }

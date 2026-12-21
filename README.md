@@ -62,7 +62,7 @@ Réglages › Paramètres et barème › Barème. À l'enregistrement, les commi
 
 ## Achats sans Odoo
 
-Sur la fiche du client, **Déclarer un achat (hors Odoo)**, puis **Valider** dans le tableau Ventes (ou dans Clients et ventes › Ventes). Peuvent valider : le validateur choisi dans Réglages › Agences et les super administrateurs. La validation crédite aussitôt le conducteur rattaché selon le barème (niveau du produit, une seule rémunération par client : ce qui est déjà accordé est déduit). Un conducteur bloqué n'est pas crédité. Les ventes venues d'Odoo gardent la validation de la commission par le Responsable.
+Sur la fiche du client, **Déclarer un achat (hors Odoo)**, puis **Valider** dans le tableau Ventes (ou dans Clients et ventes › Ventes). Peuvent valider : les validateurs choisis dans Réglages › Agences (plusieurs possibles, tous reçoivent l'e-mail) et les super administrateurs. La validation crédite aussitôt le conducteur rattaché selon le barème (niveau du produit, une seule rémunération par client : ce qui est déjà accordé est déduit). Un conducteur bloqué n'est pas crédité. Les ventes venues d'Odoo gardent la validation de la commission par le Responsable.
 
 ## Archiver, réactiver, supprimer les logins
 
@@ -108,6 +108,12 @@ Réservé au rôle **Super administrateur** (bouton « Supprimer définitivement
 - Le super administrateur peut tout supprimer, même ce qui a déjà été payé : la fenêtre l'annonce en rouge. Exporter les paiements avant, si une trace comptable doit rester.
 
 La suppression est notée dans l'Historique et le Journal d'audit. Code : `backend/suppressions.js`, `frontend/src/components/Suppression.jsx`.
+
+## Agences : responsables, validateurs, export, import, suppression
+
+- **Plusieurs responsables et plusieurs validateurs des ventes** par agence (Modifier l'agence › « + Ajouter une personne… »). Les choix déjà faits avant cette version sont repris automatiquement au démarrage (tables `agence_responsables`, `agence_validateurs`).
+- **Exporter / Importer** (droits « Agences : exporter / importer ») : agences reconnues par leur code ; responsables et validateurs par e-mail, séparés par des virgules. Une case vide ne change rien, sauf Responsables et Validateurs (vides : personnes retirées).
+- **Supprimer** (super administrateur) : seulement une agence vide (sans conducteurs, clients, visites, ventes, commissions, paiements, comptes-rendus ni inscriptions). Sinon, la fermer. Code : `backend/agences.js`.
 
 ## Paiements
 

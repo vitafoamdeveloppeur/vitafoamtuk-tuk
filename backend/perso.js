@@ -39,8 +39,8 @@ export const FORMULAIRES = {
     fiche_suivi_id: ["Visite à l'origine de l'achat", V], niveau: ['Niveau du produit acheté', V], montant: ['Montant de la vente (Ar)', V], date: ["Date d'achat", V],
     reference: ['Référence (bon de livraison, ticket de caisse…)'], commentaire: ['Justification', V] } },
   agences: { libelle: 'Agence', champs: {
-    nom: ['Nom', V], code: ['Code (3 lettres)', V], ville: ['Ville'], telephone: ['Téléphone'], adresse: ['Adresse'], horaires: ['Horaires'], responsable_id: ['Responsable'],
-    validateur_vente_id: ['Validateur des ventes hors Odoo'], odoo_nom: ['Nom dans Odoo'], statut: ['Statut', V] } },
+    nom: ['Nom', V], code: ['Code (3 lettres)', V], ville: ['Ville'], telephone: ['Téléphone'], adresse: ['Adresse'], horaires: ['Horaires'], responsable_id: ['Responsables'],
+    validateur_vente_id: ['Validateurs des ventes hors Odoo'], odoo_nom: ['Nom dans Odoo'], statut: ['Statut', V] } },
 }
 
 /** Listes dont on peut changer les libellés (les clés, utilisées par les règles, ne changent pas) */

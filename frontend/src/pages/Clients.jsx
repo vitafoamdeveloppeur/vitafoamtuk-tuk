@@ -122,7 +122,7 @@ function FicheClient({ id }) {
       <PageHead title={nomComplet(c.nom, c.prenom)} subtitle={`${tel(c.telephone)} — ${c.agence}`} back="/clients">
         {can('fiches.creer') && c.conducteur_id && <Button icon="shopping_cart" onClick={ouvrirAchat} disabled={!fichesAchat.length || !validateur}
           title={!validateur ? 'Aucun validateur des ventes paramétré pour cette agence (Réglages › Agences)'
-            : fichesAchat.length ? `Vente conclue${odoo ? ' sans document Odoo' : ''} : à faire valider par le validateur de l’agence` : 'Aucune visite validée de ce client avec son conducteur attributaire'}>Déclarer un achat{horsOdoo}</Button>}
+            : fichesAchat.length ? `Vente conclue${odoo ? ' sans document Odoo' : ''} : à faire valider par un validateur de l’agence` : 'Aucune visite validée de ce client avec son conducteur attributaire'}>Déclarer un achat{horsOdoo}</Button>}
         {can('clients.modifier') && <Button variant="ghost" icon="edit" onClick={() => setEdit({ nom: c.nom, prenom: c.prenom || '', quartier: c.quartier || '', perso: c.perso })}>Modifier</Button>}
         {odoo && can('ventes.synchroniser') && c.odoo_statut !== 'synchronise' && <Button variant="ghost" icon="sync" busy={busy === 'o'} onClick={() => run('o', () => post(`clients/${c.id}/odoo`), 'Client envoyé vers Odoo.', reload)}>Envoyer vers Odoo</Button>}
         {estSuperAdmin(user) && <Button variant="ghost" className="btn-texte-danger" icon="delete" onClick={() => setSuppression(true)}>Supprimer</Button>}
@@ -168,7 +168,7 @@ function FicheClient({ id }) {
       {achat && (
         <Modal title={`Déclarer un achat${horsOdoo}`} onClose={() => setAchat(null)} footer={<><Button variant="ghost" onClick={() => setAchat(null)}>Annuler</Button>
           <Button icon="send" busy={busy === 'achat'} onClick={declarerAchat} disabled={!achat.fiche_suivi_id || !achat.montant || !achat.commentaire.trim()}>Envoyer pour validation</Button></>}>
-          <Info icon="info">{odoo ? 'La vente est conclue mais aucune facture n’arrive d’Odoo. ' : ''}L’achat sera soumis à <b>{validateur?.nom}</b>, validateur des ventes de l’agence.
+          <Info icon="info">{odoo ? 'La vente est conclue mais aucune facture n’arrive d’Odoo. ' : ''}L’achat sera soumis à <b>{validateur?.nom}</b>{validateur?.nom?.includes(' ou ') ? ', validateurs' : ', validateur'} des ventes de l’agence.
             Une fois validé, il compte comme une facture encaissée : la commission du conducteur <b>{c.conducteur_code}</b> est calculée selon le barème
             (ce qui est déjà accordé est déduit) et créditée aussitôt sur son compte.</Info>
           <Field champ="achats.fiche_suivi_id" label="Visite à l’origine de l’achat" required>

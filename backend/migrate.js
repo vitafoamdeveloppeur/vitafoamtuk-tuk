@@ -39,6 +39,11 @@ export async function migrate() {
     // journal des connexions : chaque session pointe vers sa ligne du journal
     await ajouterColonne(conn, 'sessions', 'connexion_id', 'INT UNSIGNED NULL')
     await ajouterColonne(conn, 'conducteurs_sessions', 'connexion_id', 'INT UNSIGNED NULL')
+    // plusieurs responsables et validateurs par agence : reprise des anciennes colonnes (une seule fois, elles sont ensuite vidées)
+    await conn.query('INSERT IGNORE INTO agence_responsables (agence_id, user_id) SELECT id, responsable_id FROM agences WHERE responsable_id IS NOT NULL')
+    await conn.query('UPDATE agences SET responsable_id = NULL WHERE responsable_id IS NOT NULL')
+    await conn.query('INSERT IGNORE INTO agence_validateurs (agence_id, user_id) SELECT id, validateur_vente_id FROM agences WHERE validateur_vente_id IS NOT NULL')
+    await conn.query('UPDATE agences SET validateur_vente_id = NULL WHERE validateur_vente_id IS NOT NULL')
   } finally {
     conn.release()
   }

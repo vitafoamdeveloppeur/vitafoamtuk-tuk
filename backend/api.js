@@ -32,6 +32,7 @@ import * as Connexions from './connexions.js'
 import * as Imports from './imports.js'
 import * as Docs from './documents.js'
 import * as Suppressions from './suppressions.js'
+import * as Agences from './agences.js'
 import { enregistrerImage, envoyerFichier } from './storage.js'
 import { libelleEtat, estEncaissee, estManuelle, estImportee } from './ventes-utils.js'
 import * as VentesManuelles from './ventes-manuelles.js'
@@ -471,7 +472,7 @@ r.get('/clients/:id', auth('clients.lire', async (req, res, u) => {
   return {
     client: { ...cl, perso: await Perso.valeurs('clients', cl.id) },
     fiches: await query('SELECT f.id, f.numero, f.date_visite, f.statut, f.est_doublon, ct.code AS conducteur_code FROM fiches_suivi f JOIN conducteurs ct ON ct.id = f.conducteur_id WHERE f.client_id = ? ORDER BY f.date_visite DESC', [cl.id]),
-    ventes: (await Perso.attacher('achats', await query('SELECT v.*, a.validateur_vente_id FROM ventes v JOIN agences a ON a.id = v.agence_id WHERE v.client_id = ? ORDER BY v.date_document DESC', [cl.id]))).map(v => ({ ...v, etat_libelle: libelleEtat(v), manuelle: estManuelle(v), importee: estImportee(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateur_vente_id), lignes: undefined })),
+    ventes: (await Perso.attacher('achats', await query('SELECT v.*, (SELECT GROUP_CONCAT(av.user_id) FROM agence_validateurs av WHERE av.agence_id = v.agence_id) AS validateurs_ids FROM ventes v WHERE v.client_id = ? ORDER BY v.date_document DESC', [cl.id]))).map(v => ({ ...v, etat_libelle: libelleEtat(v), manuelle: estManuelle(v), importee: estImportee(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateurs_ids), validateurs_ids: undefined, lignes: undefined })),
     fiches_achat: await VentesManuelles.fichesEligibles(cl.id),
     validateur_vente: await VentesManuelles.validateurAgence(cl.agence_id).then(x => (x ? { id: x.id, nom: x.nom } : null)),
     commissions: await query('SELECT cm.*, ct.code AS conducteur_code FROM commissions cm JOIN conducteurs ct ON ct.id = cm.conducteur_id WHERE cm.client_id = ? ORDER BY cm.id DESC', [cl.id]),
@@ -536,10 +537,10 @@ r.get('/ventes', auth('ventes.lire', async (req, res, u) => {
     [{ a_approuver: "v.odoo_modele = 'manuel' AND v.etat = 'draft'", manuel: "v.odoo_modele = 'manuel'", import: "v.odoo_modele = 'import'", odoo: "v.odoo_modele NOT IN ('manuel', 'import')" }[req.query.origine] || '1 = 1'],
     ['v.date_document BETWEEN ? AND ?', p?.du, p?.au], ['(v.reference LIKE ? OR cl.nom LIKE ? OR cl.telephone LIKE ? OR ct.code LIKE ?)', q, q, q, q]])
   const sql = `SELECT v.id, v.odoo_modele, v.odoo_id, v.type, v.reference, v.etat, v.etat_paiement, v.montant_total, v.montant_restant, v.niveau, v.niveau_par_defaut,
-      v.date_document, v.fiche_suivi_id, cl.id AS client_id, cl.nom AS client_nom, cl.prenom AS client_prenom, cl.telephone AS client_telephone, a.code AS agence_code, f.numero AS fiche, ct.code AS conducteur_code, a.nom AS agence, a.validateur_vente_id
+      v.date_document, v.fiche_suivi_id, cl.id AS client_id, cl.nom AS client_nom, cl.prenom AS client_prenom, cl.telephone AS client_telephone, a.code AS agence_code, f.numero AS fiche, ct.code AS conducteur_code, a.nom AS agence, (SELECT GROUP_CONCAT(av.user_id) FROM agence_validateurs av WHERE av.agence_id = v.agence_id) AS validateurs_ids
     FROM ventes v JOIN clients cl ON cl.id = v.client_id JOIN agences a ON a.id = v.agence_id
     LEFT JOIN fiches_suivi f ON f.id = v.fiche_suivi_id LEFT JOIN conducteurs ct ON ct.id = f.conducteur_id WHERE ${w.sql}`
-  const map = v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v), manuelle: estManuelle(v), importee: estImportee(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateur_vente_id) })
+  const map = v => ({ ...v, etat_libelle: libelleEtat(v), encaissee: estEncaissee(v), manuelle: estManuelle(v), importee: estImportee(v), peut_valider: estManuelle(v) && VentesManuelles.peutValider(u, v.validateurs_ids), validateurs_ids: undefined })
   if (exportCsv(req)) {
     assertCan(u, 'ventes.exporter')
     return sendCsv(res, 'ventes_odoo', [
@@ -780,43 +781,64 @@ r.get('/audit', auth('audit.lire', async (req, res, u) => {
 // =====================================================================
 // Agences
 // =====================================================================
-r.get('/agences', auth('agences.lire', async (req, res, u) => Perso.attacher('agences', await query(`SELECT a.*, u.nom AS responsable,
+const noms = l => (l || []).map(x => x.nom).join(', ')
+r.get('/agences', auth('agences.lire', async (req, res, u) => {
+  const rows = await Perso.attacher('agences', await query(`SELECT a.*,
     (SELECT COUNT(*) FROM conducteurs c WHERE c.agence_id = a.id AND c.statut = 'actif') AS conducteurs_actifs,
+    (SELECT COUNT(*) FROM conducteurs c WHERE c.agence_id = a.id) AS conducteurs,
+    (SELECT COUNT(*) FROM clients c WHERE c.agence_id = a.id) AS clients,
     (SELECT COUNT(*) FROM fiches_suivi f WHERE f.agence_id = a.id AND f.date_visite >= ?) AS visites_mois,
     (SELECT COUNT(*) FROM utilisateurs x JOIN agence_utilisateur au ON au.user_id = x.id WHERE au.agence_id = a.id AND x.actif = 1) AS utilisateurs
-  FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id WHERE a.id IN (${inList(u.agenceIds)}) ORDER BY a.nom`, [`${today().slice(0, 8)}01 00:00:00`, ...u.agenceIds]))))
+  FROM agences a WHERE a.id IN (${inList(u.agenceIds)}) ORDER BY a.nom`, [`${today().slice(0, 8)}01 00:00:00`, ...u.agenceIds]))
+  const pers = await Agences.personnes(rows.map(a => a.id))
+  const liste = rows.map(a => ({ ...a, responsables: pers.responsables[a.id] || [], validateurs: pers.validateurs[a.id] || [],
+    responsable: noms(pers.responsables[a.id]) || null, validateur_vente: noms(pers.validateurs[a.id]) || null }))
+  if (!exportCsv(req)) return liste
+  assertCan(u, 'agences.exporter')
+  const emails = l => (l || []).map(x => x.email).join(', ')
+  // Mêmes colonnes que l'import : le fichier exporté peut être corrigé puis réimporté
+  return sendCsv(res, 'agences', [
+    { label: 'Code', value: 'code' }, { label: 'Nom', value: 'nom' }, { label: 'Ville', value: 'ville' }, { label: 'Adresse', value: 'adresse' },
+    { label: 'Téléphone', value: 'telephone' }, { label: 'Horaires', value: 'horaires' }, { label: 'Statut', value: x => (x.statut === 'fermee' ? 'Fermée' : 'Active') },
+    ...(await Odoo.estUtilise() ? [{ label: 'Nom dans Odoo', value: 'odoo_nom' }] : []),
+    { label: 'Responsables', value: x => emails(x.responsables) }, { label: 'Validateurs des ventes', value: x => emails(x.validateurs) },
+    { label: 'Conducteurs', value: 'conducteurs' }, { label: 'Clients', value: 'clients' }, { label: 'Utilisateurs', value: 'utilisateurs' },
+    { label: 'Créée le', value: x => dateFr(x.created_at) }, ...await Perso.colonnesCsv('agences'),
+  ], liste)
+}))
 
 r.get('/agences/:id', auth('agences.lire', async (req, res, u) => {
   const id = recordId(req.params.id)
   assertAgence(u, id)
-  const a = await queryOne(`SELECT a.*, u.nom AS responsable, vv.nom AS validateur_vente FROM agences a LEFT JOIN utilisateurs u ON u.id = a.responsable_id
-    LEFT JOIN utilisateurs vv ON vv.id = a.validateur_vente_id WHERE a.id = ?`, [id])
+  const a = await queryOne('SELECT a.* FROM agences a WHERE a.id = ?', [id])
   if (!a) throw new ApiError(404, 'Agence introuvable.')
+  const pers = await Agences.personnes([id])
   const p = periode({})
   return {
-    agence: { ...a, perso: await Perso.valeurs('agences', id) }, indicateurs: await Stats.indicateurs([id], p.debut, p.fin),
+    agence: { ...a, perso: await Perso.valeurs('agences', id), responsables: pers.responsables[id] || [], validateurs: pers.validateurs[id] || [],
+      responsable: noms(pers.responsables[id]) || null, validateur_vente: noms(pers.validateurs[id]) || null },
+    indicateurs: await Stats.indicateurs([id], p.debut, p.fin),
     utilisateurs: await query('SELECT x.id, x.nom, x.email, x.role, x.actif FROM utilisateurs x JOIN agence_utilisateur au ON au.user_id = x.id WHERE au.agence_id = ? AND x.supprime_le IS NULL ORDER BY x.nom', [id]),
     top: await Stats.topConducteurs([id], p.debut, p.fin, null, 5),
   }
 }))
 
-async function lireAgence(b) {
-  const code = text(b.code, 'Code', { required: true, max: 3 }).toUpperCase()
-  if (!/^[A-Z0-9]{3}$/.test(code)) throw regle('Le code agence fait exactement 3 lettres ou chiffres (ex. TNR).')
-  const tel = b.telephone ? normaliserTelephone(b.telephone) : null
-  if (b.telephone && !tel) throw regle('Téléphone invalide.')
-  return [text(b.nom, 'Nom', { required: true, max: 150 }), code, textOrNull(b.ville, 'Ville', { max: 100 }), textOrNull(b.adresse, 'Adresse', { max: 200 }),
-    tel, textOrNull(b.horaires, 'Horaires', { max: 150 }), Number(b.responsable_id) || null, b.statut === 'fermee' ? 'fermee' : 'active', textOrNull(b.odoo_nom, 'Nom Odoo', { max: 150 }), Number(b.validateur_vente_id) || null]
-}
+const COLS_AGENCE = ['nom', 'code', 'ville', 'adresse', 'telephone', 'horaires', 'statut', 'odoo_nom']
 r.post('/agences', auth('agences.creer', async (req, res, u) => {
-  const v = await lireAgence(req.body || {})
-  const perso = await Perso.controler('agences', req.body, req.body.perso)
+  const b = req.body || {}
+  const v = Agences.lireChamps(b)
+  const resp = await Agences.lirePersonnes(b.responsables, b.responsable_id, 'Responsables')
+  const valid = await Agences.lirePersonnes(b.validateurs, b.validateur_vente_id, 'Validateurs des ventes')
+  const perso = await Perso.controler('agences', { ...b, responsable_id: resp, validateur_vente_id: valid }, b.perso)
   try {
-    const ins = await execute('INSERT INTO agences (nom, code, ville, adresse, telephone, horaires, responsable_id, statut, odoo_nom, validateur_vente_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...v, now()])
-    for (const uid of [v[6], v[9]].filter(Boolean)) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [ins.insertId, uid])
-    await Perso.ecrire(ins.insertId, perso)
-    await audit(req, u, 'creer', 'agences', ins.insertId, v[0])
-    return { id: ins.insertId }
+    const id = await transaction(async conn => {
+      const ins = await execute(`INSERT INTO agences (${COLS_AGENCE.join(', ')}, created_at) VALUES (${COLS_AGENCE.map(() => '?').join(', ')}, ?)`, [...COLS_AGENCE.map(k => v[k]), now()], conn)
+      await Agences.enregistrerPersonnes(ins.insertId, resp, valid, conn)
+      return ins.insertId
+    })
+    await Perso.ecrire(id, perso)
+    await audit(req, u, 'creer', 'agences', id, v.nom)
+    return { id }
   } catch (e) {
     if (e.code === 'ER_DUP_ENTRY') throw new ApiError(409, 'Ce code agence existe déjà.')
     throw e
@@ -825,22 +847,33 @@ r.post('/agences', auth('agences.creer', async (req, res, u) => {
 r.put('/agences/:id', auth('agences.modifier', async (req, res, u) => {
   const id = recordId(req.params.id)
   assertAgence(u, id)
-  const v = await lireAgence(req.body || {})
-  const perso = await Perso.controler('agences', req.body, req.body.perso, id)
+  const b = req.body || {}
+  const v = Agences.lireChamps(b)
+  const resp = await Agences.lirePersonnes(b.responsables, b.responsable_id, 'Responsables')
+  const valid = await Agences.lirePersonnes(b.validateurs, b.validateur_vente_id, 'Validateurs des ventes')
+  const perso = await Perso.controler('agences', { ...b, responsable_id: resp, validateur_vente_id: valid }, b.perso, id)
   const ancien = await queryOne('SELECT code FROM agences WHERE id = ?', [id])
-  if (ancien && ancien.code !== v[1] && await queryOne('SELECT id FROM conducteurs WHERE agence_id = ? LIMIT 1', [id])) {
+  if (ancien && ancien.code !== v.code && await queryOne('SELECT id FROM conducteurs WHERE agence_id = ? LIMIT 1', [id])) {
     throw regle("Le code d'une agence qui a déjà des conducteurs ne peut plus changer (il figure dans leurs codes partenaires).")
   }
   try {
-    await execute('UPDATE agences SET nom = ?, code = ?, ville = ?, adresse = ?, telephone = ?, horaires = ?, responsable_id = ?, statut = ?, odoo_nom = ?, validateur_vente_id = ?, updated_at = ? WHERE id = ?', [...v, now(), id])
+    await transaction(async conn => {
+      await execute(`UPDATE agences SET ${COLS_AGENCE.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, [...COLS_AGENCE.map(k => v[k]), now(), id], conn)
+      await Agences.enregistrerPersonnes(id, resp, valid, conn)
+    })
   } catch (e) {
     if (e.code === 'ER_DUP_ENTRY') throw new ApiError(409, 'Ce code agence existe déjà.')
     throw e
   }
-  for (const uid of [v[6], v[9]].filter(Boolean)) await execute('INSERT IGNORE INTO agence_utilisateur (agence_id, user_id) VALUES (?, ?)', [id, uid])
   await Perso.ecrire(id, perso)
-  await audit(req, u, 'modifier', 'agences', id, v[0])
+  await audit(req, u, 'modifier', 'agences', id, v.nom)
   return { ok: true }
+}))
+r.post('/agences/import', auth('agences.importer', (req, res, u) => Imports.importerAgences(req, u, req.body?.texte, req.body?.appliquer === true)))
+r.get('/agences/:id/suppression', auth('agences.lire', (req, res, u) => Agences.apercuSuppression(recordId(req.params.id), u)))
+r.delete('/agences/:id', auth('agences.lire', async (req, res, u) => {
+  const out = await Agences.supprimer(req, u, recordId(req.params.id))
+  return out
 }))
 
 // =====================================================================
