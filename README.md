@@ -99,6 +99,16 @@ Liste des rôles avec le nombre d'utilisateurs ; pour chaque page : Aucun accès
 
 « Développé par Gerald · Tous droits réservés à Vitafoam MG » sur toutes les pages (personnel, connexion, espace conducteur) : composant `PiedPage` dans `frontend/src/components/ui.jsx`. Il n'est pas imprimé sur les documents.
 
+## Supprimer un conducteur ou un client
+
+Réservé au rôle **Super administrateur** (bouton « Supprimer définitivement » dans Actions de la fiche du conducteur, « Supprimer » en haut de la fiche du client). La fenêtre montre ce qui sera effacé et demande de taper SUPPRIMER.
+
+- **Conducteur** : ses visites, toutes ses commissions, ses paiements et leurs reçus, ses demandes de paiement, son login et ses photos sont effacés ; ses clients restent, sans conducteur attribué.
+- **Client** : ses visites, ses ventes et les commissions liées sont effacées ; les paiements déjà faits restent, avec leur montant (le contact Odoo, lui, reste dans Odoo).
+- Le super administrateur peut tout supprimer, même ce qui a déjà été payé : la fenêtre l'annonce en rouge. Exporter les paiements avant, si une trace comptable doit rester.
+
+La suppression est notée dans l'Historique et le Journal d'audit. Code : `backend/suppressions.js`, `frontend/src/components/Suppression.jsx`.
+
 ## Paiements
 
 Aucune signature du conducteur n'est demandée : espèces, ou Mobile Money avec la référence de la transaction. Les anciens reçus signés gardent leur signature.

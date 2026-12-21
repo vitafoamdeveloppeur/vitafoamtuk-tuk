@@ -8,6 +8,7 @@ import {
 } from '../components/ui.jsx'
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
 import ImportModal from '../components/Import.jsx'
+import SuppressionModal, { estSuperAdmin } from '../components/Suppression.jsx'
 
 const aujourdhui = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Indian/Antananarivo' })
 
@@ -98,7 +99,8 @@ function Liste() {
 }
 
 function FicheClient({ id }) {
-  const { ref, toast, odoo } = useApp()
+  const { ref, toast, odoo, user } = useApp()
+  const [suppression, setSuppression] = useState(false)
   const horsOdoo = odoo ? ' (hors Odoo)' : ''
   const can = useCan()
   const form = useFormulaire('clients')
@@ -123,7 +125,9 @@ function FicheClient({ id }) {
             : fichesAchat.length ? `Vente conclue${odoo ? ' sans document Odoo' : ''} : à faire valider par le validateur de l’agence` : 'Aucune visite validée de ce client avec son conducteur attributaire'}>Déclarer un achat{horsOdoo}</Button>}
         {can('clients.modifier') && <Button variant="ghost" icon="edit" onClick={() => setEdit({ nom: c.nom, prenom: c.prenom || '', quartier: c.quartier || '', perso: c.perso })}>Modifier</Button>}
         {odoo && can('ventes.synchroniser') && c.odoo_statut !== 'synchronise' && <Button variant="ghost" icon="sync" busy={busy === 'o'} onClick={() => run('o', () => post(`clients/${c.id}/odoo`), 'Client envoyé vers Odoo.', reload)}>Envoyer vers Odoo</Button>}
+        {estSuperAdmin(user) && <Button variant="ghost" className="btn-texte-danger" icon="delete" onClick={() => setSuppression(true)}>Supprimer</Button>}
       </PageHead>
+      {suppression && <SuppressionModal type="client" id={c.id} onClose={() => setSuppression(false)} />}
       {odoo && c.odoo_statut === 'erreur' && <Info tone="rouge" icon="sync_problem">Envoi vers Odoo en échec : {c.odoo_erreur}</Info>}
       {ventes.some(v => v.manuelle && v.etat === 'draft') && (ventes.some(v => v.peut_valider && v.etat === 'draft')
         ? <Info tone="orange" icon="hourglass_top">Un achat{horsOdoo} attend votre validation : bouton « Valider » dans le tableau « Ventes » ci-dessous.</Info>

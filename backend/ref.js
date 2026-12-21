@@ -41,7 +41,7 @@ export const TYPES_ALERTE = {
   visites_excessives: 'Trop de visites dans la journée', taux_transformation: 'Taux de transformation faible',
   client_doublon: 'Client en doublon', odoo: 'Synchronisation Odoo',
 }
-export const TYPES_EVENEMENT = { visite: 'Visite', vente: 'Vente', commission: 'Commission', paiement: 'Paiement', conducteur: 'Conducteur', alerte: 'Alerte' }
+export const TYPES_EVENEMENT = { visite: 'Visite', vente: 'Vente', commission: 'Commission', paiement: 'Paiement', conducteur: 'Conducteur', client: 'Client', alerte: 'Alerte' }
 export const STATUTS_CR = { brouillon: 'Brouillon', valide: 'Validé', envoye: 'Envoyé' }
 
 export const lib = (ref, key) => (key == null ? '—' : (ref[key] ?? key))

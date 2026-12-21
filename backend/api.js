@@ -31,6 +31,7 @@ import * as Odoo from './odoo.js'
 import * as Connexions from './connexions.js'
 import * as Imports from './imports.js'
 import * as Docs from './documents.js'
+import * as Suppressions from './suppressions.js'
 import { enregistrerImage, envoyerFichier } from './storage.js'
 import { libelleEtat, estEncaissee, estManuelle, estImportee } from './ventes-utils.js'
 import * as VentesManuelles from './ventes-manuelles.js'
@@ -190,6 +191,8 @@ r.get('/conducteurs/recherche', auth('fiches.creer', async (req, res, u) => {
   [...s.params, l, l, l, l, tel || '§'])
 }))
 
+r.get('/conducteurs/:id/suppression', auth('conducteurs.lire', (req, res, u) => Suppressions.apercuConducteur(recordId(req.params.id), u)))
+r.delete('/conducteurs/:id', auth('conducteurs.lire', (req, res, u) => Suppressions.supprimerConducteur(req, u, recordId(req.params.id))))
 r.get('/conducteurs/:id', auth('conducteurs.lire', async (req, res, u) => {
   const c = await chargerConducteur(req.params.id, u)
   const comm = await query(`SELECT statut, paiement_id IS NULL AS non_paye, SUM(montant) AS total, COUNT(*) AS nb FROM commissions
@@ -488,6 +491,10 @@ r.put('/clients/:id', auth('clients.modifier', async (req, res, u) => {
   await audit(req, u, 'modifier', 'clients', cl.id, cl.telephone)
   return { ok: true }
 }))
+
+// Suppression définitive (super administrateur seulement) : aperçu de ce qui part, puis suppression
+r.get('/clients/:id/suppression', auth('clients.lire', (req, res, u) => Suppressions.apercuClient(recordId(req.params.id), u)))
+r.delete('/clients/:id', auth('clients.lire', (req, res, u) => Suppressions.supprimerClient(req, u, recordId(req.params.id))))
 
 r.post('/clients/:id/odoo', auth('ventes.synchroniser', async (req, res, u) => {
   const cl = await queryOne('SELECT agence_id FROM clients WHERE id = ?', [recordId(req.params.id)])

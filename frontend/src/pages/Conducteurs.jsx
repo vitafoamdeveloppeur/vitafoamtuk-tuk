@@ -7,6 +7,7 @@ import {
   Badge, Button, ErrorBox, Loading, Modal, Field, Input, Textarea, DL, Tabs, Stat, Icon, Info, SignaturePad, Check, ConfirmModal,
 } from '../components/ui.jsx'
 import { ChampsAjoutes, useFormulaire } from '../components/perso.jsx'
+import SuppressionModal, { estSuperAdmin } from '../components/Suppression.jsx'
 
 export default function Conducteurs({ path, params }) {
   if (path === '/conducteurs/nouveau') return <Formulaire />
@@ -146,7 +147,7 @@ function Formulaire({ id }) {
 }
 
 function FicheConducteur({ id }) {
-  const { ref, toast, odoo } = useApp()
+  const { ref, toast, odoo, user } = useApp()
   const can = useCan()
   const [onglet, setOnglet] = useState('visites')
   const [page, setPage] = useState(1)
@@ -210,6 +211,7 @@ function FicheConducteur({ id }) {
             {can('conducteurs.modifier') && <Button variant="ghost" icon="draw" onClick={() => setModale('charte')}>{c.charte_signee_le ? 'Signer à nouveau la charte' : 'Faire signer la charte'}</Button>}
             {can('conducteurs.modifier') && (c.statut !== 'radie' || acces.actif || acces.archive) && <Button variant="ghost" icon="lock_open" onClick={() => setModale('acces')}>{acces.actif || acces.archive ? 'Gérer son login' : 'Créer son login'}</Button>}
             {can('alertes.traiter') && <Button variant="ghost" icon={c.commissions_bloquees ? 'lock_open' : 'lock'} busy={busy === 'bloc'} onClick={() => run('bloc', () => post(`conducteurs/${c.id}/blocage`), r => (r.bloquees ? 'Commissions bloquées.' : 'Commissions débloquées.'), reload)}>{c.commissions_bloquees ? 'Débloquer les commissions' : 'Bloquer les commissions'}</Button>}
+            {estSuperAdmin(user) && <Button variant="ghost" className="btn-texte-danger" icon="delete" onClick={() => setModale('supprimer')}>Supprimer définitivement</Button>}
           </div>
         </Card>
       </div>
@@ -226,6 +228,7 @@ function FicheConducteur({ id }) {
       {modale === 'charte' && <ModaleCharte c={c} onClose={() => setModale(null)} onDone={() => { toast('Charte signée.'); reload() }} />}
       {modale === 'acces' && <ModaleAcces c={c} acces={acces} onClose={() => setModale(null)} onDone={reload} />}
       {modale === 'payer' && <ModalePaiement c={c} modifieLe={acces.paiement_modifie_le} apercu={apercu} peutValider={data.peutValiderEnPayant} onClose={() => setModale(null)} onDone={reload} />}
+      {modale === 'supprimer' && <SuppressionModal type="conducteur" id={c.id} onClose={() => setModale(null)} />}
     </>
   )
 }
